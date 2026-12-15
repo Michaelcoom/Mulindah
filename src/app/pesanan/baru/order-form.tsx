@@ -142,12 +142,8 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
                 </label>
               </div>
               {product?.requiresDesign === 0 && (
-                <div className="mt-4 grid gap-1.5">
-                  <label htmlFor={`photos-${item.key}`} className="text-sm font-semibold">File foto</label>
-                  <input id={`photos-${item.key}`} type="file" multiple className="file-control"
-                    onChange={(event) => updateItem(item.key, { photos: selectUploadFiles(event.target.files) })} />
-                  <p className="text-sm text-muted">Maksimal 500 MB per file.</p>
-                </div>
+                <PhotoPicker key={product.id} id={`photos-${item.key}`} hasSelection={item.photos.length > 0}
+                  onChange={(photos) => updateItem(item.key, { photos })} />
               )}
             </fieldset>
           );
@@ -159,8 +155,29 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
         <button type="submit" className="action-primary" disabled={pending}>
           {pending ? "Menyimpan…" : savedId !== null ? "Coba unggah lagi" : "Buat surat kerja"}
         </button>
-        {savedId !== null && !pending && <Link href={`/pesanan/${savedId}`} className="action-secondary">Buka detail pesanan</Link>}
+        {savedId !== null && !pending && <Link href={`/pesanan/${savedId}`} className="action-secondary">Lewati sisa unggahan</Link>}
       </div>
     </form>
+  );
+}
+
+function PhotoPicker({ id, hasSelection, onChange }: {
+  id: string; hasSelection: boolean; onChange: (files: SelectedFile[]) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+
+  return (
+    <div className="mt-4 grid gap-1.5">
+      <label htmlFor={id} className="text-sm font-semibold">File foto (opsional)</label>
+      <input id={id} ref={input} type="file" multiple className="file-control" aria-describedby={`${id}-limit`}
+        onChange={(event) => onChange(selectUploadFiles(event.target.files))} />
+      <p id={`${id}-limit`} className="text-sm text-muted">Maksimal 500 MB per file.</p>
+      {hasSelection && (
+        <button type="button" className="action-secondary justify-self-start" onClick={() => {
+          if (input.current) input.current.value = "";
+          onChange([]);
+        }}>Hapus pilihan file</button>
+      )}
+    </div>
   );
 }

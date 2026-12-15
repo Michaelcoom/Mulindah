@@ -53,7 +53,7 @@ export function JobFileEditor({ jobId, files, requiresDesign, restriction }: {
 
   return (
     <div className="grid gap-3 border-t border-line pt-3">
-      <h4 className="text-sm font-bold">{requiresDesign ? "File desain" : "File foto"}</h4>
+      <h4 className="text-sm font-bold">{requiresDesign ? "File desain" : "File foto (opsional)"}</h4>
       {files.length ? (
         <ul className="grid gap-1 text-sm">
           {files.map((file) => (
@@ -66,7 +66,8 @@ export function JobFileEditor({ jobId, files, requiresDesign, restriction }: {
             </li>
           ))}
         </ul>
-      ) : <div><StatusBadge label="File belum ada" tone="warning" /></div>}
+      ) : <div><StatusBadge label={requiresDesign ? "File belum ada" : "Tanpa file foto"}
+        tone={requiresDesign ? "warning" : "neutral"} /></div>}
       {restriction && requiresDesign && files.length === 0 && <p className="text-sm text-muted">{restriction}</p>}
       {showPicker && (
         <form onSubmit={upload} className="grid gap-2">

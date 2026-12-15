@@ -141,6 +141,10 @@ body {
   }
 }
 
+.password-control::-ms-reveal {
+  display: none;
+}
+
 select.field-control {
   appearance: none;
   padding-inline-end: 2rem;

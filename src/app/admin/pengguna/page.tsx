@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AdminForm } from "@/components/admin-form";
+import { PasswordField } from "@/components/password-field";
 import { StatusBadge } from "@/components/status-badge";
 import { requireRole } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
@@ -25,7 +26,7 @@ export default async function UsersPage() {
               <input name="username" required maxLength={48} autoCapitalize="none" autoComplete="off" className="field-control" />
             </label>
             <RoleField role="designer" />
-            <PasswordField label="Kata sandi awal" />
+            <PasswordField label="Kata sandi awal" autoComplete="new-password" minLength={8} />
           </div>
         </AdminForm>
       </section>
@@ -51,7 +52,7 @@ export default async function UsersPage() {
               <summary className="cursor-pointer text-sm font-semibold text-accent">Atur ulang kata sandi</summary>
               <div className="mt-3">
                 <AdminForm action={resetUserPassword.bind(null, user.id)} submit="Simpan kata sandi" compact resetOnSuccess>
-                  <PasswordField label="Kata sandi baru" />
+                  <PasswordField label="Kata sandi baru" autoComplete="new-password" minLength={8} />
                 </AdminForm>
               </div>
             </details>
@@ -72,14 +73,5 @@ function RoleField({ role }: { role: Role }) {
         </select>
       </label>
     </div>
-  );
-}
-
-function PasswordField({ label }: { label: string }) {
-  return (
-    <label className="grid gap-1.5 text-sm font-semibold">
-      {label}
-      <input type="password" name="password" required minLength={8} maxLength={128} autoComplete="new-password" className="field-control" />
-    </label>
   );
 }

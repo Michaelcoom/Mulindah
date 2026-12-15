@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { PasswordField } from "@/components/password-field";
 import { login, type LoginState } from "./actions";
 
 const initialState: LoginState = { error: null };
@@ -16,11 +17,7 @@ export function LoginForm() {
         <input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false}
           maxLength={48} required className={inputClass} />
       </div>
-      <div>
-        <label htmlFor="password" className="text-sm font-semibold">Kata sandi</label>
-        <input id="password" name="password" type="password" autoComplete="current-password"
-          maxLength={128} required className={inputClass} />
-      </div>
+      <PasswordField label="Kata sandi" autoComplete="current-password" />
       {state.error && (
         <p role="alert" className="form-error">
           {state.error}

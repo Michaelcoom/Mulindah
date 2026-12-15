@@ -10,6 +10,7 @@ type QueueJob = {
   customer: string;
   product: string;
   option: string | null;
+  requiresDesign: 0 | 1;
   quantity: number;
   productionStatus: ProductionStatus;
   paymentStatus: PaymentStatus | null;
@@ -100,7 +101,7 @@ export async function readDashboard(role: Role, page: number) {
   const paged = role === "designer" || role === "cetak";
   const size = paged ? 20 : 8;
   const readJobs = db.all<QueueJob>(`SELECT j.id, j.order_id AS orderId, o.customer_name AS customer, p.name AS product, opt.name AS "option",
-      j.quantity, j.production_status AS productionStatus, i.payment_status AS paymentStatus
+      j.quantity, p.requires_design AS requiresDesign, j.production_status AS productionStatus, i.payment_status AS paymentStatus
     FROM jobs j
     JOIN orders o ON o.id = j.order_id
     JOIN product_types p ON p.id = j.product_type_id
