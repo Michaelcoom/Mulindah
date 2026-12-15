@@ -11,6 +11,14 @@ type QueryResult = { rows: Record<string, unknown>[]; changes: number; lastInser
 type Execute = (sql: string, args: SqlValue[]) => Promise<QueryResult>;
 type RunInTransaction = <T>(work: (db: DatabaseTransaction) => Promise<T>) => Promise<T>;
 
+type DatabaseSetupStage = "configuration" | "connection" | "schema" | "admin";
+
+export class DatabaseSetupError extends Error {
+  constructor(public readonly stage: DatabaseSetupStage, cause?: unknown) {
+    super(`Database setup failed during ${stage}.`, { cause });
+  }
+}
+
 type RemoteQueries = {
   execute: (statement: SqlStatement) => Promise<{
     columns: string[];
@@ -202,20 +210,24 @@ async function openDatabase() {
   const url = process.env.TURSO_DATABASE_URL?.trim();
   const token = process.env.TURSO_AUTH_TOKEN?.trim();
   if ((!url || !token) && (url || token || process.env.VERCEL === "1")) {
-    throw new Error("Set both TURSO_DATABASE_URL and TURSO_AUTH_TOKEN for the hosted database.");
+    throw new DatabaseSetupError("configuration", new Error("Set both TURSO_DATABASE_URL and TURSO_AUTH_TOKEN for the hosted database."));
   }
-  const db = url && token ? await openHostedDatabase(url, token) : openLocalDatabase();
+  let db: ShopDatabase | undefined;
+  let stage: DatabaseSetupStage = "connection";
 
   try {
+    db = url && token ? await openHostedDatabase(url, token) : openLocalDatabase();
+    stage = "schema";
     await migrate(db);
+    stage = "admin";
     const password = process.env.SHOP_ADMIN_PASSWORD;
     if (url && password && !await db.value("SELECT 1 FROM users WHERE role = 'admin' AND active = 1 LIMIT 1")) {
       await createInitialAdmin(db, password);
     }
     return db;
   } catch (error) {
-    db.close();
-    throw error;
+    db?.close();
+    throw new DatabaseSetupError(stage, error);
   }
 }
 
