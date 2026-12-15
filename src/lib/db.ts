@@ -11,7 +11,7 @@ type QueryResult = { rows: Record<string, unknown>[]; changes: number; lastInser
 type Execute = (sql: string, args: SqlValue[]) => Promise<QueryResult>;
 type RunInTransaction = <T>(work: (db: DatabaseTransaction) => Promise<T>) => Promise<T>;
 
-type DatabaseSetupStage = "configuration" | "connection" | "schema" | "admin";
+type DatabaseSetupStage = "configuration" | "connection" | "schema-version" | "schema-files" | "schema-write" | "schema" | "admin";
 
 export class DatabaseSetupError extends Error {
   constructor(public readonly stage: DatabaseSetupStage, cause?: unknown) {
@@ -180,18 +180,30 @@ async function openHostedDatabase(url: string, authToken: string): Promise<ShopD
 }
 
 async function migrate(db: ShopDatabase) {
-  if (await db.value<number>("PRAGMA user_version") === migrations.length) return;
+  let stage: DatabaseSetupStage = "schema-version";
+  try {
+    if (await db.value<number>("PRAGMA user_version") === migrations.length) return;
 
-  await db.transaction(async (tx) => {
-    const version = await tx.value<number>("PRAGMA user_version");
-    if (version === undefined || version < 0 || version > migrations.length) {
-      throw new Error(`Unsupported database schema version: ${version}`);
+    await db.transaction(async (tx) => {
+      const version = await tx.value<number>("PRAGMA user_version");
+      if (version === undefined || version < 0 || version > migrations.length) {
+        throw new Error(`Unsupported database schema version: ${version}`);
+      }
+      for (const migration of migrations.slice(version)) {
+        stage = "schema-files";
+        const sql = readFileSync(join(process.cwd(), "db", migration), "utf8");
+        stage = "schema";
+        await tx.exec(sql);
+      }
+      stage = "schema-version";
+      if (version !== migrations.length) await tx.exec(`PRAGMA user_version = ${migrations.length}`);
+    });
+  } catch (error) {
+    if (error instanceof Error && /\b(?:401|403|SQLITE_AUTH|SQLITE_READONLY|AUTH_JWT_INVALID)\b|not authorized|read.only|permission denied/i.test(error.message)) {
+      stage = "schema-write";
     }
-    for (const migration of migrations.slice(version)) {
-      await tx.exec(readFileSync(join(process.cwd(), "db", migration), "utf8"));
-    }
-    if (version !== migrations.length) await tx.exec(`PRAGMA user_version = ${migrations.length}`);
-  });
+    throw new DatabaseSetupError(stage, error);
+  }
 }
 
 export async function createInitialAdmin(db: DatabaseQueries, password: string) {
@@ -227,6 +239,7 @@ async function openDatabase() {
     return db;
   } catch (error) {
     db?.close();
+    if (error instanceof DatabaseSetupError) throw error;
     throw new DatabaseSetupError(stage, error);
   }
 }

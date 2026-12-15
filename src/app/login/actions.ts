@@ -10,6 +10,9 @@ export type LoginState = { error: string | null };
 const setupMessages = {
   configuration: "Konfigurasi database belum lengkap. Hubungi admin.",
   connection: "Koneksi ke database gagal. Hubungi admin.",
+  "schema-version": "Versi struktur database tidak dapat diperiksa atau disimpan. Hubungi admin.",
+  "schema-files": "Berkas migrasi database tidak tersedia di server. Hubungi admin.",
+  "schema-write": "Database menolak perubahan struktur. Periksa izin tulis token Turso.",
   schema: "Struktur database belum siap. Hubungi admin.",
   admin: "Pengaturan akun admin gagal. Hubungi admin.",
 };
