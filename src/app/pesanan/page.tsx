@@ -1,0 +1,83 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { PaymentBadge } from "@/components/status-badge";
+import { WorkspaceHeader } from "@/components/workspace-header";
+import { requireRole } from "@/lib/auth";
+import { formatOrderNumber, listOrders } from "@/lib/orders";
+import { formatDate } from "@/lib/order-values";
+
+export const metadata: Metadata = { title: "Pesanan" };
+
+type Params = { q?: string | string[]; halaman?: string | string[] };
+
+function paginationUrl(query: string, page: number) {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (page > 1) params.set("halaman", String(page));
+  return params.size ? `/pesanan?${params}` : "/pesanan";
+}
+
+export default async function OrdersPage({ searchParams }: { searchParams: Promise<Params> }) {
+  const user = await requireRole("admin", "designer", "kasir");
+  const params = await searchParams;
+  const query = typeof params.q === "string" ? params.q.trim().slice(0, 120) : "";
+  const requested = typeof params.halaman === "string" ? Number(params.halaman) : 1;
+  const page = requested > 0 && Number.isSafeInteger(requested * 25) && Number.isInteger(requested) ? requested : 1;
+  const { orders, hasNext } = listOrders(query, page);
+  return (
+    <>
+      <WorkspaceHeader user={user} page="orders" />
+      <main className="page-wrap">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Pesanan</h1>
+          {user.role === "designer" && <Link href="/pesanan/baru" className="action-primary">Pesanan baru</Link>}
+        </div>
+        <form action="/pesanan" className="my-5 flex max-w-2xl flex-wrap items-end gap-2.5">
+          <label className="grid min-w-52 flex-1 gap-1.5 text-sm font-semibold">
+            Cari pesanan
+            <input type="search" name="q" defaultValue={query} placeholder="Nama, NotaID, atau SKid" maxLength={120} className="field-control" />
+          </label>
+          <button className="action-secondary" type="submit">Cari</button>
+          {query && <Link href="/pesanan" className="action-secondary">Reset</Link>}
+        </form>
+        <section className="panel overflow-hidden" aria-label="Daftar pesanan">
+          {orders.length ? (
+            <table className="queue-table" role="table" aria-label="Daftar pesanan">
+              <thead role="rowgroup"><tr role="row" className="text-sm text-muted">
+                <th scope="col" role="columnheader">Pelanggan</th>
+                <th scope="col" role="columnheader">Surat kerja</th>
+                <th scope="col" role="columnheader">Nota</th>
+                <th scope="col" role="columnheader">Pembayaran</th>
+              </tr></thead>
+              <tbody role="rowgroup">
+                {orders.map((order) => (
+                  <tr key={order.id} role="row">
+                    <th scope="row" role="rowheader" className="break-words">
+                      <Link href={`/pesanan/${order.id}`} className="font-bold text-accent hover:underline">{order.customerName}</Link>
+                      <p className="mt-0.5 text-sm font-normal text-muted">{formatDate(order.createdAt)}</p>
+                    </th>
+                    <td role="cell" className="text-sm font-medium">
+                      {order.firstJob ?? formatOrderNumber(order.id)}
+                      {order.jobCount > 1 && <span className="text-muted"> · {order.jobCount} SK</span>}
+                    </td>
+                    <td role="cell" className="text-sm font-medium">{order.invoiceId ?? "—"}</td>
+                    <td role="cell"><PaymentBadge status={order.paymentStatus} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="p-5 text-muted">{query ? "Pesanan tidak ditemukan." : "Belum ada pesanan untuk ditampilkan."}</p>
+          )}
+        </section>
+        {(page > 1 || hasNext) && (
+          <nav aria-label="Halaman pesanan" className="mt-4 flex items-center justify-end gap-3">
+            {page > 1 && <Link href={paginationUrl(query, page - 1)} className="action-secondary">Sebelumnya</Link>}
+            <span className="text-sm text-muted">Halaman {page}</span>
+            {hasNext && <Link href={paginationUrl(query, page + 1)} className="action-secondary">Berikutnya</Link>}
+          </nav>
+        )}
+      </main>
+    </>
+  );
+}

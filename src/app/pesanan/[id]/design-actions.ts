@@ -1,0 +1,35 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireRole } from "@/lib/auth";
+import { getDatabase } from "@/lib/db";
+import { recordHistory } from "@/lib/history";
+import { readProductionJob, uploadRestriction } from "@/lib/production";
+
+type DesignState = { error: string | null };
+
+export async function completeDesign(jobId: string, _state: DesignState, _form: FormData): Promise<DesignState> {
+  const user = await requireRole("designer", "admin");
+  const db = getDatabase();
+  const result = db.transaction(() => {
+    const job = readProductionJob(db, jobId);
+    if (!job || !job.requiresDesign) return { error: "Surat kerja desain tidak ditemukan." };
+    if (job.status === "cetak") return { orderId: job.orderId, error: null };
+    const restriction = uploadRestriction(job);
+    if (restriction) return { error: restriction };
+    if (!db.prepare("SELECT 1 FROM job_files WHERE job_id = ? AND replaced_at IS NULL").get(jobId)) {
+      return { error: "Unggah file desain sebelum mengirim SK ke antrean cetak." };
+    }
+
+    const now = Date.now();
+    db.prepare("UPDATE jobs SET production_status = 'cetak', updated_at = ? WHERE id = ?").run(now, jobId);
+    db.prepare("UPDATE orders SET updated_at = ? WHERE id = ?").run(now, job.orderId);
+    recordHistory(db, { actorId: user.id, orderId: job.orderId, jobId, type: "production_status", from: "desain", to: "cetak", at: now });
+    return { orderId: job.orderId, error: null };
+  }).immediate();
+
+  if (result.error) return { error: result.error };
+  revalidatePath(`/pesanan/${result.orderId}`);
+  revalidatePath("/dashboard/[role]", "page");
+  return { error: null };
+}

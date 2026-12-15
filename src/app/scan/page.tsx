@@ -1,0 +1,25 @@
+import type { Metadata } from "next";
+import { WorkspaceHeader } from "@/components/workspace-header";
+import { requireRole } from "@/lib/auth";
+import { ScanPanel } from "./scan-panel";
+
+export const metadata: Metadata = { title: "Scan SK" };
+
+export default async function ScanPage() {
+  const user = await requireRole("cetak", "kasir", "admin");
+
+  return (
+    <>
+      <WorkspaceHeader user={user} page="scan" />
+      <main className="page-wrap max-w-3xl">
+        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Scan SK</h1>
+        <p className="mt-2 text-muted">
+          {user.role === "cetak"
+            ? "Pindai surat kerja saat pekerjaan selesai dicetak."
+            : "Pindai surat kerja saat pelanggan mengambil pesanan."}
+        </p>
+        <ScanPanel canOverride={user.role === "admin"} />
+      </main>
+    </>
+  );
+}

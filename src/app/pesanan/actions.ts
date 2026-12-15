@@ -1,0 +1,103 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { notFound, redirect } from "next/navigation";
+import { requireRole } from "@/lib/auth";
+import { validCustomerName, validPhoneNumber } from "@/lib/form-values";
+import { createInvoice, createOrder, OrderInputError, readNonnegativeInteger, readOrder, updatePayment, type WorkItem } from "@/lib/orders";
+
+export type OrderFormState = { error: string | null };
+type SavedOrder = OrderFormState & { orderId?: number; photoJobs?: (string | null)[] };
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function parseItems(value: string): WorkItem[] {
+  let items: unknown;
+  try {
+    items = JSON.parse(value);
+  } catch {
+    throw new OrderInputError("Data item tidak valid. Periksa surat kerja.");
+  }
+  if (!Array.isArray(items) || items.length === 0) throw new OrderInputError("Tambahkan minimal satu item.");
+
+  return items.map((value, index) => {
+    if (!value || typeof value !== "object") throw new OrderInputError(`Data item ${index + 1} tidak valid.`);
+    const item = value as Record<string, unknown>;
+    const productTypeId = readNonnegativeInteger(text(item.productTypeId));
+    const rawOption = text(item.optionId);
+    const optionId = rawOption ? readNonnegativeInteger(rawOption) : null;
+    const width = Number(text(item.width));
+    const height = Number(text(item.height));
+    const unit = text(item.unit);
+    const quantity = readNonnegativeInteger(text(item.quantity));
+
+    if (!productTypeId || (rawOption && !optionId)) throw new OrderInputError(`Pilih jenis yang valid untuk item ${index + 1}.`);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || !unit || unit.length > 12) {
+      throw new OrderInputError(`Isi lebar, tinggi, dan satuan yang valid untuk item ${index + 1}.`);
+    }
+    if (!quantity) throw new OrderInputError(`Jumlah item ${index + 1} harus berupa bilangan bulat positif.`);
+    return { productTypeId, optionId, width, height, unit, quantity };
+  });
+}
+
+function refreshOrders(orderId: number) {
+  revalidatePath("/dashboard/[role]", "page");
+  revalidatePath("/pesanan");
+  revalidatePath(`/pesanan/${orderId}`);
+}
+
+export async function saveOrder(_state: OrderFormState, form: FormData): Promise<SavedOrder> {
+  const user = await requireRole("designer");
+  const name = text(form.get("customerName"));
+  const phone = text(form.get("phoneNumber"));
+  const key = text(form.get("requestKey"));
+  if (!validCustomerName(name)) return { error: "Isi nama pelanggan, maksimal 120 karakter." };
+  if (!validPhoneNumber(phone)) {
+    return { error: "Isi nomor HP pelanggan yang valid." };
+  }
+  if (!/^[a-f0-9-]{36}$/.test(key)) return { error: "Muat ulang halaman sebelum membuat pesanan." };
+
+  let id: number;
+  try {
+    id = createOrder(user, name, phone, key, parseItems(text(form.get("items"))));
+  } catch (error) {
+    if (error instanceof OrderInputError) return { error: error.message };
+    throw error;
+  }
+
+  refreshOrders(id);
+  if (form.get("withPhotos") === "yes") {
+    const jobs = readOrder(id)?.jobs ?? [];
+    return { error: null, orderId: id, photoJobs: jobs.map((job) => job.requiresDesign ? null : job.id) };
+  }
+  redirect(`/pesanan/${id}`);
+}
+
+export async function saveInvoice(orderId: number, _state: OrderFormState, form: FormData): Promise<OrderFormState> {
+  const user = await requireRole("kasir", "admin");
+  if (!Number.isSafeInteger(orderId) || orderId < 1) notFound();
+  try {
+    createInvoice(user, orderId, form);
+  } catch (error) {
+    if (error instanceof OrderInputError) return { error: error.message };
+    throw error;
+  }
+  refreshOrders(orderId);
+  redirect(`/pesanan/${orderId}`);
+}
+
+export async function savePayment(orderId: number, _state: OrderFormState, form: FormData): Promise<OrderFormState> {
+  const user = await requireRole("kasir", "admin");
+  if (!Number.isSafeInteger(orderId) || orderId < 1) notFound();
+  try {
+    updatePayment(user, orderId, form);
+  } catch (error) {
+    if (error instanceof OrderInputError) return { error: error.message };
+    throw error;
+  }
+  refreshOrders(orderId);
+  if (user.role === "kasir") redirect("/dashboard/kasir");
+  return { error: null };
+}

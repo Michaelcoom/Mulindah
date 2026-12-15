@@ -1,0 +1,8 @@
+/node_modules/
+/.next/
+/.next-qa/
+/data/
+/uploads/
+/.env*
+/next-env.d.ts
+/*.tsbuildinfo

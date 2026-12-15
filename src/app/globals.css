@@ -1,0 +1,332 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Segoe UI", system-ui, sans-serif;
+  --color-ink: #322412;
+  --color-muted: #6d5940;
+  --color-line: #e4d6b9;
+  --color-canvas: #f8f0df;
+  --color-paper: #fffdf6;
+  --color-surface: #f7ecd4;
+  --color-gold: #d9ac55;
+  --color-accent: #805016;
+  --color-accent-dark: #613a0c;
+}
+
+body {
+  background: linear-gradient(135deg, #fcf7eb, var(--color-canvas) 76%);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.375rem;
+  height: 2.375rem;
+  border-radius: 0.625rem;
+  color: white;
+  background: linear-gradient(135deg, #a67427, var(--color-accent));
+}
+
+.brand-mark::before {
+  content: "";
+  width: 0.95rem;
+  height: 1.15rem;
+  border: 1.5px solid currentColor;
+  border-radius: 0.175rem;
+  background:
+    linear-gradient(currentColor, currentColor) center 34% / 61% 1px no-repeat,
+    linear-gradient(currentColor, currentColor) center 55% / 61% 1px no-repeat,
+    linear-gradient(currentColor, currentColor) 42% 75% / 40% 1px no-repeat;
+}
+
+.ticket-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  min-height: 17rem;
+}
+
+.login-art-panel {
+  background: radial-gradient(ellipse at 65% 26%, #9c713b, transparent 66%), linear-gradient(140deg, #503215, #352211);
+  color: #fff5dc;
+}
+
+.ticket-art::before,
+.ticket-art::after {
+  content: "";
+  display: block;
+  position: absolute;
+  width: 11.75rem;
+  height: 15rem;
+  border-radius: 0.625rem;
+}
+
+.ticket-art::before {
+  transform: translate(-2.3rem, -0.2rem) rotate(-14deg);
+  border: 1px solid #ebc97e;
+  background: var(--color-gold);
+}
+
+.ticket-art::after {
+  transform: translate(1.65rem, 0.55rem) rotate(10deg);
+  box-shadow: 0 14px 26px #28190455;
+  background:
+    repeating-linear-gradient(90deg, #734c1e 0 2px, transparent 2px 4px, #734c1e 4px 5px, transparent 5px 8px) center 85% / 65% 1.85rem no-repeat,
+    linear-gradient(#b8832c, #b8832c) 23% 19% / 56% 0.6rem no-repeat,
+    repeating-linear-gradient(#e6d9bd 0 2px, transparent 2px 0.8rem) center 48% / 67% 2.25rem no-repeat,
+    #fffaf0;
+}
+
+.queue-table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+}
+
+.queue-table th,
+.queue-table td {
+  padding: 0.9rem 1.25rem;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.queue-table thead {
+  background: var(--color-surface);
+}
+
+@layer components {
+  .page-wrap {
+    @apply mx-auto max-w-6xl px-4 pt-8 pb-14 sm:px-8 sm:pt-11;
+  }
+
+  .panel {
+    @apply rounded-xl border border-line bg-paper;
+  }
+
+  .field-control {
+    @apply block min-h-11 w-full min-w-0 rounded-lg border border-line bg-paper px-3 py-2 text-base text-ink;
+  }
+
+  .file-control {
+    @apply block w-full min-w-0 rounded-lg border border-line bg-paper p-1.5 text-sm text-ink;
+  }
+
+  .file-control::file-selector-button {
+    @apply mr-2 cursor-pointer rounded-md border-0 bg-surface px-3 py-2 font-semibold text-accent;
+  }
+
+  .action-primary,
+  .action-secondary {
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold;
+  }
+
+  .action-primary {
+    @apply bg-accent text-white hover:bg-accent-dark disabled:cursor-wait disabled:opacity-60;
+  }
+
+  .action-secondary {
+    @apply border border-line bg-paper text-ink hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .form-error {
+    @apply rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-sm font-medium text-red-800;
+  }
+}
+
+select.field-control {
+  appearance: none;
+  padding-inline-end: 2rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--color-muted) 50%), linear-gradient(135deg, var(--color-muted) 50%, transparent 50%);
+  background-position: right 0.95rem center, right 0.65rem center;
+  background-size: 0.3rem 0.3rem;
+  background-repeat: no-repeat;
+}
+
+.operator-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(27rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  padding: 1.25rem;
+  overflow: auto;
+  border: 1px solid var(--color-line);
+  border-radius: 0.875rem;
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+
+.operator-dialog::backdrop {
+  background: #32241277;
+}
+
+.queue-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+@media (max-width: 639px) {
+  .queue-table,
+  .queue-table tbody,
+  .queue-table tr {
+    display: block;
+  }
+
+  .queue-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .queue-table tr {
+    padding: 0.8rem 1rem;
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .queue-table tr:last-child {
+    border-bottom: 0;
+  }
+
+  .queue-table tbody th,
+  .queue-table td {
+    display: block;
+    border: 0;
+    padding: 0.2rem 0;
+  }
+}
+
+.receipt-preview {
+  width: min(100%, 24rem);
+  margin-inline: auto;
+  padding: 1rem;
+}
+
+.receipt-controls {
+  margin-bottom: 1rem;
+}
+
+.receipt-sheet {
+  width: 80mm;
+  max-width: 100%;
+  margin-inline: auto;
+  padding: 4mm;
+  background: white;
+  color: #171717;
+  font: 10pt/1.4 "Segoe UI", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+@media screen {
+  .receipt-sheet {
+    border: 1px solid var(--color-line);
+    box-shadow: 0 8px 24px #593c151c;
+  }
+}
+
+.receipt-header {
+  text-align: center;
+  padding-bottom: 2mm;
+}
+
+.receipt-header .receipt-shop {
+  font-size: 14pt;
+  font-weight: 800;
+}
+
+.receipt-header h1 {
+  font-size: 11pt;
+  font-weight: 700;
+}
+
+.receipt-section {
+  border-top: 1px dashed #444;
+  padding-block: 2mm;
+}
+
+.receipt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: 2mm;
+  break-inside: avoid;
+}
+
+.receipt-row + .receipt-row {
+  margin-top: 0.75mm;
+}
+
+.receipt-row > :last-child {
+  text-align: right;
+}
+
+.receipt-items li {
+  break-inside: avoid;
+}
+
+.receipt-items li + li {
+  margin-top: 2mm;
+}
+
+.receipt-qr-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 2mm 3mm;
+}
+
+.receipt-qr {
+  width: 32mm;
+  max-width: 100%;
+  text-align: center;
+  break-inside: avoid;
+}
+
+.receipt-qr img {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+.receipt-qr figcaption {
+  font-size: 8pt;
+  font-weight: 600;
+}
+
+@page receipt {
+  size: auto;
+  margin: 0;
+}
+
+@media print {
+  body:has(.receipt-sheet) {
+    min-height: 0;
+    background: white;
+  }
+
+  .receipt-preview {
+    width: auto;
+    padding: 0;
+  }
+
+  .receipt-controls {
+    display: none;
+  }
+
+  .receipt-sheet {
+    page: receipt;
+    margin: 0;
+    color: black;
+  }
+}

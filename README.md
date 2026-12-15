@@ -1,1 +1,91 @@
-# Mulindah
+# Mulindah Print Shop
+
+Mulindah runs on one Windows PC. Staff use it from browsers on the shop LAN to create Surat Kerja (SK), issue Nota, upload production files, print receipts, and scan jobs through pickup. The interface is in Indonesian.
+
+## First setup
+
+Install 64-bit Node.js 24 on the server PC. Keep the project on a local drive and open PowerShell in its folder. The commands below use this workspace.
+
+```powershell
+Set-Location 'Y:\Mulindah'
+npm.cmd ci --ignore-scripts
+npm.cmd run db:seed
+npm.cmd run build
+npm.cmd run start
+```
+
+Choose a password for `admin` during seeding. Open `http://localhost:3000` and use **Admin → Pengguna** to create the staff accounts. The dependency install needs registry access. The install command uses the SQLite package's bundled Windows binary. The built app runs offline on the LAN.
+
+For a test installation, use `npm.cmd run db:seed -- --demo` in place of the seed command above. The script adds example orders and prints a generated password for any newly created `demo-designer`, `demo-kasir`, and `demo-cetak` accounts.
+
+For updates, stop the running server or its scheduled task, run `npm.cmd ci --ignore-scripts` if the lockfile changed, then run `npm.cmd run build` and start the server again. SQLite schema updates run automatically when the application opens the database.
+
+## Connect the other devices
+
+1. Run `ipconfig` on the server PC. Find the **IPv4 Address** for the connected Wi-Fi or Ethernet adapter.
+2. On each shop device, connect to the same LAN and open the server's address with port 3000, for example `http://192.168.10.2:3000`.
+3. If Windows Firewall blocks the connection, allow inbound TCP 3000 on the private shop network. Use an elevated PowerShell window on the server.
+
+   ```powershell
+   New-NetFirewallRule -DisplayName 'Mulindah LAN' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 3000 -Profile Private -RemoteAddress LocalSubnet
+   ```
+
+The Windows guides show the adapter settings and firewall rule options. [Windows network settings](https://support.microsoft.com/en-us/windows/experience/connectivity-networking/essential-network-settings-and-tasks-in-windows) · [Windows Firewall rule reference](https://learn.microsoft.com/en-us/powershell/module/netsecurity/new-netfirewallrule?view=win10-ps)
+
+### Give the server a fixed address
+
+Use the router's **DHCP reservation** setting to reserve the server's IP for its connected adapter. `ipconfig /all` shows the adapter's physical address. Select an address in the shop's subnet and reserve it in the router before using it on the other devices.
+
+For a manual Windows configuration, note the current subnet, gateway, and DNS from `ipconfig /all`. In **Settings → Network & internet**, open the connected adapter, edit **IP assignment**, and select **Manual** with IPv4 on. Use a free IP outside the router's automatic address pool and keep the shop's subnet, gateway, and DNS. For a shop on `192.168.10.0/24`, a possible setup is server `192.168.10.2`, subnet mask `255.255.255.0` (prefix length `24`), and gateway `192.168.10.1` if that is the router's address. Use the address for this shop when opening the app.
+
+## Run the shop workflow
+
+- **Designer** opens the order and creates its SKs. Foto enters **Cetak** immediately and can include several files. For other products, the designer uploads the artwork and marks design complete after DP or full payment is recorded.
+- **Kasir** creates the Nota from the SKs, records payment, and scans at pickup after full payment.
+- **Cetak** downloads production files, enters the operator's name to print an SK, and scans it when printing is finished.
+- **Admin** manages accounts and the product catalog. Open a detail page through **Pesanan** for **Koreksi pesanan** and **Riwayat pesanan**. For unpaid pickup, open **Scan** and enter a reason in the admin override.
+
+Choose the 80 mm roll size in the printer driver, use 100% scale, and turn off browser headers and footers. The scanner must read QR codes in USB keyboard mode and send Enter after the SKid. The **Scan** page also accepts typed SKids.
+
+## Run automatically at Windows startup
+
+First run the setup and create a production build. Find Node's absolute path with `(Get-Command node).Source`.
+
+In **Task Scheduler**, choose **Create Task** and name it **Mulindah Server**.
+
+1. In **General**, choose a Windows account with access to the local project and select **Run whether user is logged on or not**.
+2. In **Triggers**, add **At startup**.
+3. In **Actions**, add **Start a program**. Set **Program/script** to the full `node.exe` path, **Add arguments** to `scripts\start.mjs`, and **Start in** to the project folder, for example `Y:\Mulindah`.
+4. In **Settings**, clear **Stop the task if it runs longer than** for this task and select the option to keep a single running instance.
+5. Stop any manual copy of the server, then run the task from the Task Scheduler Library. Verify that `http://localhost:3000` opens. Recheck it after restarting Windows.
+
+Windows supports both startup and daily triggers. [Windows Task Scheduler reference](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-create)
+
+## Backup and restore
+
+The live database is `data/mulindah.sqlite`. Uploaded production files are under `uploads/<SKid>/`. Optional `SHOP_DATA_DIR` and `SHOP_UPLOAD_DIR` settings in `.env.local` let you use other local folders. Both the app and the backup script read those settings.
+
+You can run a backup while the server is running or stopped.
+
+```powershell
+npm.cmd run backup -- 'E:\Mulindah-Backup'
+```
+
+Each successful run creates a dated folder containing `mulindah.sqlite` and `uploads` with the active production files from that snapshot. The script uses SQLite's backup API to include committed data from the write-ahead log. It retries if a replacement removes a file during the copy. [SQLite backup API](https://github.com/WiseLibs/better-sqlite3/blob/master/docs/api.md#backupdestination-options---promise)
+
+### Schedule a daily backup
+
+In Task Scheduler, create a separate task named **Mulindah Backup**. Pick a daily time after the shop closes, such as 23:00. Use the same **Program/script** and **Start in** values as the server task, with `scripts\backup.mjs "E:\Mulindah-Backup"` in **Add arguments**. Choose an account that can read the live folders and write to the backup drive. Enable running the task after a missed start. Use **Run** to test it and confirm that a dated backup folder appears.
+
+### Restore a backup
+
+1. Stop the server or its scheduled task.
+2. Copy the chosen dated backup folder to a new local location, for example `Y:\Mulindah-restored`. Keep the original backup available.
+3. Point the project's `.env.local` to the copy of the backup.
+
+   ```dotenv
+   SHOP_DATA_DIR=Y:/Mulindah-restored
+   SHOP_UPLOAD_DIR=Y:/Mulindah-restored/uploads
+   ```
+
+4. Start the server and check a known order, its payment status, and a production file download.

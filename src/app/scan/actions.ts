@@ -1,0 +1,76 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireRole, type SessionUser } from "@/lib/auth";
+import { getDatabase } from "@/lib/db";
+import { recordHistory } from "@/lib/history";
+import { readProductionJob } from "@/lib/production";
+
+type ScanJob = { id: string; customerName: string; orderId: number };
+
+export type ScanResult =
+  | { status: "error"; title: string; message: string; id?: string }
+  | ({ status: "payment"; title: string; message: string } & ScanJob)
+  | ({ status: "success"; title: string; message?: string } & ScanJob);
+
+function rejection(message: string, id?: string): ScanResult {
+  return { status: "error", title: "Scan gagal", message, id };
+}
+
+function applyTransition(user: SessionUser, rawCode: string, overrideReason?: string): ScanResult {
+  const id = typeof rawCode === "string" ? rawCode.trim().toUpperCase() : "";
+  if (!/^SK-[A-Z0-9-]{1,61}$/.test(id)) return rejection("Masukkan SKid yang diawali SK-.");
+
+  const db = getDatabase();
+  const result = db.transaction((): ScanResult => {
+    const job = readProductionJob(db, id);
+    if (!job) return rejection("Surat kerja tidak ditemukan.", id);
+    if (job.status === "diambil") return rejection("Pesanan sudah diambil.", id);
+
+    const forPrint = user.role === "cetak";
+    const context = { id, customerName: job.customerName, orderId: job.orderId };
+    if (forPrint && job.status !== "cetak") {
+      return rejection(job.status === "desain" ? "SK masih dalam tahap desain." : "SK sudah selesai dicetak.", id);
+    }
+    if (!forPrint && job.status !== "selesai") return rejection("SK belum selesai dicetak.", id);
+
+    const paymentBlocked = !forPrint && job.paymentStatus !== "dibayar";
+    if (paymentBlocked && !overrideReason) {
+      const payment = job.paymentStatus === "dp" ? "Nota masih berstatus DP." :
+        job.paymentStatus === null ? "Nota belum dibuat." : "Nota belum dibayar.";
+      return { status: "payment", title: "Pembayaran belum lunas", message: `${payment} Catat pelunasan sebelum pengambilan.`, ...context };
+    }
+
+    const next = forPrint ? "selesai" : "diambil";
+    const now = Date.now();
+    db.prepare("UPDATE jobs SET production_status = ?, updated_at = ? WHERE id = ?").run(next, now, id);
+    db.prepare("UPDATE orders SET updated_at = ? WHERE id = ?").run(now, job.orderId);
+    recordHistory(db, {
+      actorId: user.id, orderId: job.orderId, jobId: id, type: "production_status",
+      from: job.status, to: next, reason: paymentBlocked ? overrideReason : undefined, at: now,
+    });
+    return {
+      status: "success", title: forPrint ? "Dah bisa diambil" : "Pesanan sudah diambil",
+      message: paymentBlocked ? "Pengambilan dicatat dengan alasan dari admin." : undefined, ...context,
+    };
+  }).immediate();
+
+  if (result.status === "success") {
+    revalidatePath("/dashboard/[role]", "page");
+    revalidatePath(`/pesanan/${result.orderId}`);
+    revalidatePath(`/sk/${result.id}/cetak`);
+  }
+  return result;
+}
+
+export async function scanTicket(code: string): Promise<ScanResult> {
+  const user = await requireRole("cetak", "kasir", "admin");
+  return applyTransition(user, code);
+}
+
+export async function overridePickup(code: string, rawReason: string): Promise<ScanResult> {
+  const user = await requireRole("admin");
+  const reason = typeof rawReason === "string" ? rawReason.trim() : "";
+  if (!reason || reason.length > 500) return rejection("Isi alasan pengambilan, maksimal 500 karakter.", code);
+  return applyTransition(user, code, reason);
+}

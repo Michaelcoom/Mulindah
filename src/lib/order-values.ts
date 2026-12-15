@@ -1,0 +1,42 @@
+export const PAYMENT_STATUS = {
+  belum_bayar: "Belum bayar",
+  dp: "DP",
+  dibayar: "Dibayar",
+} as const;
+
+export const PAYMENT_METHOD = {
+  tunai: "Tunai",
+  transfer: "Transfer",
+  qris: "QRIS",
+} as const;
+
+export const PRODUCTION_STATUS = {
+  desain: "Desain",
+  cetak: "Cetak",
+  selesai: "Selesai",
+  diambil: "Diambil",
+} as const;
+
+export type PaymentStatus = keyof typeof PAYMENT_STATUS;
+export type PaymentMethod = keyof typeof PAYMENT_METHOD;
+export type ProductionStatus = keyof typeof PRODUCTION_STATUS;
+
+export function isApproved(status: PaymentStatus | null) {
+  return status === "dp" || status === "dibayar";
+}
+
+const rupiah = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 });
+const dimensions = new Intl.NumberFormat("id-ID", { maximumSignificantDigits: 15, useGrouping: false });
+const dates = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Singapore" });
+
+export function formatRupiah(value: number) {
+  return rupiah.format(value);
+}
+
+export function formatSize(width: number, height: number, unit: string) {
+  return `${dimensions.format(width)} × ${dimensions.format(height)} ${unit}`;
+}
+
+export function formatDate(value: number) {
+  return dates.format(value);
+}

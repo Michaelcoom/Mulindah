@@ -1,0 +1,56 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { Receipt, ReceiptRow } from "@/components/receipt";
+import { ReceiptQr } from "@/components/receipt-qr";
+import { requireRole } from "@/lib/auth";
+import { getDatabase } from "@/lib/db";
+import { formatDate, formatRupiah, formatSize, PAYMENT_METHOD, PAYMENT_STATUS } from "@/lib/order-values";
+import { readInvoice, readOrder } from "@/lib/orders";
+
+export const metadata: Metadata = { title: "Cetak nota" };
+
+export default async function PrintInvoicePage({ params }: { params: Promise<{ id: string }> }) {
+  await requireRole("admin", "kasir");
+  const { id } = await params;
+  const orderId = getDatabase().prepare("SELECT order_id FROM invoices WHERE id = ?").pluck().get(id) as number | undefined;
+  if (!orderId) notFound();
+  const result = readOrder(orderId);
+  const billing = readInvoice(orderId);
+  if (!result || !billing) notFound();
+  const { invoice, prices } = billing;
+
+  return (
+    <Receipt kind="nota" id={invoice.id} orderId={orderId}>
+      <dl className="receipt-section">
+        <ReceiptRow label="Pelanggan">{result.order.customerName}</ReceiptRow>
+        <ReceiptRow label="No. HP">{result.order.phoneNumber}</ReceiptRow>
+        <ReceiptRow label="Tanggal">{formatDate(invoice.createdAt)}</ReceiptRow>
+      </dl>
+      <ul className="receipt-section receipt-items" aria-label="Item nota">
+        {result.jobs.map((job) => {
+          const price = prices.get(job.id);
+          return (
+            <li key={job.id}>
+              <p className="font-bold">{job.product}{job.option && ` · ${job.option}`}</p>
+              <p>{formatSize(job.width, job.height, job.unit)}</p>
+              <div className="receipt-row">
+                <span>{job.quantity} × {price === undefined ? "—" : formatRupiah(price)}</span>
+                <strong>{price === undefined ? "—" : formatRupiah(price * job.quantity)}</strong>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <dl className="receipt-section">
+        <ReceiptRow label="Total"><strong>{formatRupiah(invoice.total)}</strong></ReceiptRow>
+        <ReceiptRow label={invoice.paymentStatus === "dp" ? "Uang muka (DP)" : "Dibayar"}>{formatRupiah(invoice.paid)}</ReceiptRow>
+        <ReceiptRow label="Sisa pembayaran"><strong>{formatRupiah(invoice.total - invoice.paid)}</strong></ReceiptRow>
+        <ReceiptRow label="Jenis pembayaran">{invoice.paymentMethod ? PAYMENT_METHOD[invoice.paymentMethod] : "—"}</ReceiptRow>
+        <ReceiptRow label="Status">{PAYMENT_STATUS[invoice.paymentStatus]}</ReceiptRow>
+      </dl>
+      <div className="receipt-section receipt-qr-list">
+        {result.jobs.map((job) => <ReceiptQr key={job.id} jobId={job.id} showId />)}
+      </div>
+    </Receipt>
+  );
+}
