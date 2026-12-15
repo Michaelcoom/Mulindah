@@ -61,7 +61,7 @@ export async function saveOrder(_state: OrderFormState, form: FormData): Promise
 
   let id: number;
   try {
-    id = createOrder(user, name, phone, key, parseItems(text(form.get("items"))));
+    id = await createOrder(user, name, phone, key, parseItems(text(form.get("items"))));
   } catch (error) {
     if (error instanceof OrderInputError) return { error: error.message };
     throw error;
@@ -69,7 +69,7 @@ export async function saveOrder(_state: OrderFormState, form: FormData): Promise
 
   refreshOrders(id);
   if (form.get("withPhotos") === "yes") {
-    const jobs = readOrder(id)?.jobs ?? [];
+    const jobs = (await readOrder(id))?.jobs ?? [];
     return { error: null, orderId: id, photoJobs: jobs.map((job) => job.requiresDesign ? null : job.id) };
   }
   redirect(`/pesanan/${id}`);
@@ -79,7 +79,7 @@ export async function saveInvoice(orderId: number, _state: OrderFormState, form:
   const user = await requireRole("kasir", "admin");
   if (!Number.isSafeInteger(orderId) || orderId < 1) notFound();
   try {
-    createInvoice(user, orderId, form);
+    await createInvoice(user, orderId, form);
   } catch (error) {
     if (error instanceof OrderInputError) return { error: error.message };
     throw error;
@@ -92,7 +92,7 @@ export async function savePayment(orderId: number, _state: OrderFormState, form:
   const user = await requireRole("kasir", "admin");
   if (!Number.isSafeInteger(orderId) || orderId < 1) notFound();
   try {
-    updatePayment(user, orderId, form);
+    await updatePayment(user, orderId, form);
   } catch (error) {
     if (error instanceof OrderInputError) return { error: error.message };
     throw error;

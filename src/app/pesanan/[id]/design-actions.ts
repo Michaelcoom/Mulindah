@@ -10,23 +10,23 @@ type DesignState = { error: string | null };
 
 export async function completeDesign(jobId: string, _state: DesignState, _form: FormData): Promise<DesignState> {
   const user = await requireRole("designer", "admin");
-  const db = getDatabase();
-  const result = db.transaction(() => {
-    const job = readProductionJob(db, jobId);
+  const db = await getDatabase();
+  const result = await db.transaction(async (db) => {
+    const job = await readProductionJob(db, jobId);
     if (!job || !job.requiresDesign) return { error: "Surat kerja desain tidak ditemukan." };
     if (job.status === "cetak") return { orderId: job.orderId, error: null };
     const restriction = uploadRestriction(job);
     if (restriction) return { error: restriction };
-    if (!db.prepare("SELECT 1 FROM job_files WHERE job_id = ? AND replaced_at IS NULL").get(jobId)) {
+    if (!await db.get("SELECT 1 FROM job_files WHERE job_id = ? AND replaced_at IS NULL", jobId)) {
       return { error: "Unggah file desain sebelum mengirim SK ke antrean cetak." };
     }
 
     const now = Date.now();
-    db.prepare("UPDATE jobs SET production_status = 'cetak', updated_at = ? WHERE id = ?").run(now, jobId);
-    db.prepare("UPDATE orders SET updated_at = ? WHERE id = ?").run(now, job.orderId);
-    recordHistory(db, { actorId: user.id, orderId: job.orderId, jobId, type: "production_status", from: "desain", to: "cetak", at: now });
+    await db.run("UPDATE jobs SET production_status = 'cetak', updated_at = ? WHERE id = ?", now, jobId);
+    await db.run("UPDATE orders SET updated_at = ? WHERE id = ?", now, job.orderId);
+    await recordHistory(db, { actorId: user.id, orderId: job.orderId, jobId, type: "production_status", from: "desain", to: "cetak", at: now });
     return { orderId: job.orderId, error: null };
-  }).immediate();
+  });
 
   if (result.error) return { error: result.error };
   revalidatePath(`/pesanan/${result.orderId}`);

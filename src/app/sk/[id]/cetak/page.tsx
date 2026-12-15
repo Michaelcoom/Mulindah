@@ -14,21 +14,20 @@ export default async function PrintJobPage({ params, searchParams }: {
 }) {
   const user = await requireRole("admin", "kasir", "cetak");
   const { id } = await params;
-  const db = getDatabase();
+  const db = await getDatabase();
   let operatorPrint: { id: number; name: string; opened: boolean } | undefined;
   if (user.role === "cetak") {
     const { cetakan } = await searchParams;
     const printId = typeof cetakan === "string" ? Number(cetakan) : 0;
     if (!Number.isSafeInteger(printId) || printId < 1) notFound();
-    const entry = db.prepare(`SELECT entered_name AS name, print_opened_at AS openedAt FROM history
-      WHERE id = ? AND job_id = ? AND actor_id = ? AND event_type = 'print_sk' AND entered_name IS NOT NULL`)
-      .get(printId, id, user.id) as { name: string; openedAt: number | null } | undefined;
+    const entry = await db.get(`SELECT entered_name AS name, print_opened_at AS openedAt FROM history
+      WHERE id = ? AND job_id = ? AND actor_id = ? AND event_type = 'print_sk' AND entered_name IS NOT NULL`, printId, id, user.id) as { name: string; openedAt: number | null } | undefined;
     if (!entry) notFound();
     operatorPrint = { id: printId, name: entry.name, opened: entry.openedAt !== null };
   }
-  const orderId = db.prepare("SELECT order_id FROM jobs WHERE id = ?").pluck().get(id) as number | undefined;
+  const orderId = await db.value("SELECT order_id FROM jobs WHERE id = ?", id) as number | undefined;
   if (!orderId) notFound();
-  const result = readOrder(orderId);
+  const result = await readOrder(orderId);
   const job = result?.jobs.find((entry) => entry.id === id);
   if (!result || !job) notFound();
   const { order } = result;

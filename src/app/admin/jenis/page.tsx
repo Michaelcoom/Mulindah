@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "Jenis dan subjenis" };
 
 export default async function CatalogPage() {
   await requireRole("admin");
-  const products = readProductTypes(true);
+  const products = await readProductTypes(true);
   return (
     <>
       <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Jenis dan subjenis</h1>

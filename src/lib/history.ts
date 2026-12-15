@@ -1,6 +1,6 @@
 import "server-only";
 
-import type Database from "better-sqlite3";
+import type { DatabaseQueries, SqlStatement } from "@/lib/db";
 
 type HistoryEvent = {
   actorId: number;
@@ -14,9 +14,16 @@ type HistoryEvent = {
   at: number;
 };
 
-export function recordHistory(db: Database.Database, event: HistoryEvent) {
-  return db.prepare(`INSERT INTO history (actor_id, order_id, job_id, event_type, from_value, to_value,
-    entered_name, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(event.actorId, event.orderId, event.jobId ?? null, event.type, event.from ?? null,
-      event.to ?? null, event.enteredName ?? null, event.reason ?? null, event.at);
+export function insertHistory(event: HistoryEvent): SqlStatement {
+  return {
+    sql: `INSERT INTO history (actor_id, order_id, job_id, event_type, from_value, to_value,
+      entered_name, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [event.actorId, event.orderId, event.jobId ?? null, event.type, event.from ?? null,
+      event.to ?? null, event.enteredName ?? null, event.reason ?? null, event.at],
+  };
+}
+
+export function recordHistory(db: DatabaseQueries, event: HistoryEvent) {
+  const { sql, args } = insertHistory(event);
+  return db.run(sql, ...args);
 }

@@ -23,7 +23,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const query = typeof params.q === "string" ? params.q.trim().slice(0, 120) : "";
   const requested = typeof params.halaman === "string" ? Number(params.halaman) : 1;
   const page = requested > 0 && Number.isSafeInteger(requested * 25) && Number.isInteger(requested) ? requested : 1;
-  const { orders, hasNext } = listOrders(query, page);
+  const { orders, hasNext } = await listOrders(query, page);
   return (
     <>
       <WorkspaceHeader user={user} page="orders" />

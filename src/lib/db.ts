@@ -1,36 +1,228 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import Database from "better-sqlite3";
+import { createClient as createLibsqlClient } from "@libsql/client/web";
+import { createClient as createTursoClient } from "@tursodatabase/serverless/compat";
+import SQLite from "better-sqlite3";
+import { hashPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "./password.ts";
 
-const runtime = globalThis as typeof globalThis & { mulindahDatabase?: Database.Database };
+type SqlValue = string | number | null;
+export type SqlStatement = { sql: string; args: SqlValue[] };
+type QueryResult = { rows: Record<string, unknown>[]; changes: number; lastInsertRowid?: number | bigint };
+type Execute = (sql: string, args: SqlValue[]) => Promise<QueryResult>;
+type RunInTransaction = <T>(work: (db: DatabaseTransaction) => Promise<T>) => Promise<T>;
+
+type RemoteQueries = {
+  execute: (statement: SqlStatement) => Promise<{
+    columns: string[];
+    rows: Record<number, unknown>[];
+    rowsAffected: number;
+    lastInsertRowid?: bigint;
+  }>;
+  executeMultiple: (sql: string) => Promise<void>;
+};
+type RemoteTransaction = RemoteQueries & {
+  batch: (statements: SqlStatement[]) => Promise<unknown>;
+  commit: () => Promise<void>;
+  rollback: () => Promise<void>;
+  close: () => void;
+  closed: boolean;
+};
+type RemoteClient = RemoteQueries & {
+  transaction: (mode: "write") => Promise<RemoteTransaction>;
+  close: () => void;
+};
+
+function queries(execute: Execute, exec: (sql: string) => Promise<void>) {
+  return {
+    async all<T = unknown>(sql: string, ...args: SqlValue[]) {
+      return (await execute(sql, args)).rows as T[];
+    },
+    async get<T = unknown>(sql: string, ...args: SqlValue[]) {
+      return (await execute(sql, args)).rows[0] as T | undefined;
+    },
+    async value<T = unknown>(sql: string, ...args: SqlValue[]) {
+      const row = (await execute(sql, args)).rows[0];
+      return row ? Object.values(row)[0] as T : undefined;
+    },
+    async values<T = unknown>(sql: string, ...args: SqlValue[]) {
+      return (await execute(sql, args)).rows.map((row) => Object.values(row)[0] as T);
+    },
+    async run(sql: string, ...args: SqlValue[]) {
+      const { changes, lastInsertRowid } = await execute(sql, args);
+      return { changes, lastInsertRowid };
+    },
+    exec,
+  };
+}
+
+export type DatabaseQueries = ReturnType<typeof queries>;
+type DatabaseTransaction = DatabaseQueries & { batch: (statements: SqlStatement[]) => Promise<void> };
+type ShopDatabase = DatabaseQueries & { transaction: RunInTransaction; close: () => void };
+
+const runtime = globalThis as typeof globalThis & { mulindahDatabase?: Promise<ShopDatabase> };
 const migrations = ["001-initial.sql", "002-order-entry.sql", "003-production.sql"];
 
-export function getDatabase(): Database.Database {
-  if (runtime.mulindahDatabase) return runtime.mulindahDatabase;
-
+function openLocalDatabase(): ShopDatabase {
   const dataDirectory = resolve(/* turbopackIgnore: true */ process.env.SHOP_DATA_DIR || "data");
   mkdirSync(dataDirectory, { recursive: true });
-  const database = new Database(join(dataDirectory, "mulindah.sqlite"));
+  const database = new SQLite(join(dataDirectory, "mulindah.sqlite"));
 
   try {
     database.pragma("foreign_keys = ON");
     database.pragma("journal_mode = WAL");
-    if (database.pragma("user_version", { simple: true }) !== migrations.length) {
-      database.transaction(() => {
-        const version = database.pragma("user_version", { simple: true }) as number;
-        if (version < 0 || version > migrations.length) throw new Error(`Unsupported database schema version: ${version}`);
-
-        for (const migration of migrations.slice(version)) {
-          database.exec(readFileSync(join(process.cwd(), "db", migration), "utf8"));
-        }
-        database.pragma(`user_version = ${migrations.length}`);
-      }).immediate();
-    }
   } catch (error) {
     database.close();
     throw error;
   }
 
-  runtime.mulindahDatabase = database;
-  return database;
+  const execute: Execute = async (sql, args) => {
+    const statement = database.prepare(sql);
+    if (statement.reader) {
+      return { rows: statement.all(...args) as QueryResult["rows"], changes: 0 };
+    }
+    return { rows: [], ...statement.run(...args) };
+  };
+  const exec = async (sql: string) => { database.exec(sql); };
+  const transactionQueries: DatabaseTransaction = {
+    ...queries(execute, exec),
+    async batch(statements) {
+      for (const { sql, args } of statements) database.prepare(sql).run(...args);
+    },
+  };
+  let tail: Promise<unknown> = Promise.resolve();
+
+  // A SQLite connection belongs to one transaction across its awaited queries.
+  function enqueue<T>(work: () => Promise<T>) {
+    const result = tail.then(work);
+    tail = result.catch(() => {});
+    return result;
+  }
+
+  const transaction: RunInTransaction = (work) => enqueue(async () => {
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      const result = await work(transactionQueries);
+      database.exec("COMMIT");
+      return result;
+    } catch (error) {
+      if (database.inTransaction) database.exec("ROLLBACK");
+      throw error;
+    }
+  });
+
+  return {
+    ...queries((sql, args) => enqueue(() => execute(sql, args)), (sql) => enqueue(() => exec(sql))),
+    transaction,
+    close: () => database.close(),
+  };
+}
+
+async function connectHostedDatabase(url: string, authToken: string): Promise<RemoteClient> {
+  const options = { url, authToken };
+  const probe = { sql: "SELECT 1", args: [] };
+  const libsql = createLibsqlClient(options);
+  try {
+    await libsql.execute(probe);
+    return libsql;
+  } catch (error) {
+    libsql.close();
+    // Newer Turso databases can use the serverless driver's Hrana v3 transport.
+    const turso = createTursoClient(options);
+    try {
+      await turso.execute(probe);
+      return turso;
+    } catch {
+      turso.close();
+      throw error;
+    }
+  }
+}
+
+async function openHostedDatabase(url: string, authToken: string): Promise<ShopDatabase> {
+  const client = await connectHostedDatabase(url, authToken);
+
+  function remoteQueries(connection: RemoteQueries) {
+    return queries(async (sql, args) => {
+      const result = await connection.execute({ sql, args });
+      const rows = result.rows.map((row) => Object.fromEntries(result.columns.map((column, index) => [column, row[index]])));
+      return { rows, changes: result.rowsAffected, lastInsertRowid: result.lastInsertRowid };
+    }, (sql) => connection.executeMultiple(sql));
+  }
+
+  const transaction: RunInTransaction = async (work) => {
+    const tx = await client.transaction("write");
+    try {
+      const result = await work({
+        ...remoteQueries(tx),
+        async batch(statements) {
+          if (statements.length) await tx.batch(statements);
+        },
+      });
+      await tx.commit();
+      return result;
+    } catch (error) {
+      if (!tx.closed) await tx.rollback().catch(() => {});
+      throw error;
+    } finally {
+      tx.close();
+    }
+  };
+
+  return { ...remoteQueries(client), transaction, close: () => client.close() };
+}
+
+async function migrate(db: ShopDatabase) {
+  if (await db.value<number>("PRAGMA user_version") === migrations.length) return;
+
+  await db.transaction(async (tx) => {
+    const version = await tx.value<number>("PRAGMA user_version");
+    if (version === undefined || version < 0 || version > migrations.length) {
+      throw new Error(`Unsupported database schema version: ${version}`);
+    }
+    for (const migration of migrations.slice(version)) {
+      await tx.exec(readFileSync(join(process.cwd(), "db", migration), "utf8"));
+    }
+    if (version !== migrations.length) await tx.exec(`PRAGMA user_version = ${migrations.length}`);
+  });
+}
+
+export async function createInitialAdmin(db: DatabaseQueries, password: string) {
+  if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH || !password.trim()) {
+    throw new Error("Gunakan sandi sepanjang 8–128 karakter.");
+  }
+  const hash = await hashPassword(password);
+  const now = Date.now();
+  const result = await db.run(`INSERT INTO users (username, password_hash, role, created_at, updated_at)
+    SELECT 'admin', ?, 'admin', ?, ? WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin' AND active = 1)
+    ON CONFLICT(username) DO NOTHING`, hash, now, now);
+  return result.changes > 0;
+}
+
+async function openDatabase() {
+  const url = process.env.TURSO_DATABASE_URL?.trim();
+  const token = process.env.TURSO_AUTH_TOKEN?.trim();
+  if ((!url || !token) && (url || token || process.env.VERCEL === "1")) {
+    throw new Error("Set both TURSO_DATABASE_URL and TURSO_AUTH_TOKEN for the hosted database.");
+  }
+  const db = url && token ? await openHostedDatabase(url, token) : openLocalDatabase();
+
+  try {
+    await migrate(db);
+    const password = process.env.SHOP_ADMIN_PASSWORD;
+    if (url && password && !await db.value("SELECT 1 FROM users WHERE role = 'admin' AND active = 1 LIMIT 1")) {
+      await createInitialAdmin(db, password);
+    }
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+export function getDatabase() {
+  runtime.mulindahDatabase ??= openDatabase().catch((error: unknown) => {
+    runtime.mulindahDatabase = undefined;
+    throw error;
+  });
+  return runtime.mulindahDatabase;
 }

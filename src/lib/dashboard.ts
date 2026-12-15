@@ -90,16 +90,16 @@ const DASHBOARDS = {
   title: string; queue: string; empty: string; metrics: (keyof typeof METRICS)[]; filter: string; sort: string;
 }>;
 
-export function readDashboard(role: Role, page: number) {
-  const db = getDatabase();
+export async function readDashboard(role: Role, page: number) {
+  const db = await getDatabase();
   const view = DASHBOARDS[role];
-  const metrics = view.metrics.map((key) => {
+  const readMetrics = Promise.all(view.metrics.map(async (key) => {
     const { label, unit, sql } = METRICS[key];
-    return { key, label, unit, value: db.prepare(sql).pluck().get() as number };
-  });
+    return { key, label, unit, value: await db.value(sql) as number };
+  }));
   const paged = role === "designer" || role === "cetak";
   const size = paged ? 20 : 8;
-  const jobs = db.prepare(`SELECT j.id, j.order_id AS orderId, o.customer_name AS customer, p.name AS product, opt.name AS "option",
+  const readJobs = db.all<QueueJob>(`SELECT j.id, j.order_id AS orderId, o.customer_name AS customer, p.name AS product, opt.name AS "option",
       j.quantity, j.production_status AS productionStatus, i.payment_status AS paymentStatus
     FROM jobs j
     JOIN orders o ON o.id = j.order_id
@@ -108,7 +108,21 @@ export function readDashboard(role: Role, page: number) {
     LEFT JOIN invoices i ON i.order_id = o.id
     WHERE ${view.filter}
     ORDER BY ${view.sort}, j.id
-    LIMIT ? OFFSET ?`).all(paged ? size + 1 : size, (page - 1) * size) as QueueJob[];
+    LIMIT ? OFFSET ?`, paged ? size + 1 : size, (page - 1) * size);
+  const [metrics, jobs] = await Promise.all([readMetrics, readJobs]);
 
   return { view, metrics, jobs: jobs.slice(0, size), hasNext: jobs.length > size };
+}
+
+const HISTORY_CURSOR = "SELECT COALESCE(MAX(id), 0) FROM history";
+
+export async function readPrintQueueCursor() {
+  return await (await getDatabase()).value(HISTORY_CURSOR) as number;
+}
+
+export async function readPrintQueueArrivals(after: number) {
+  return await (await getDatabase()).get(`SELECT (${HISTORY_CURSOR}) AS cursor, COUNT(DISTINCT j.id) AS count
+    FROM history h JOIN jobs j ON j.id = h.job_id AND j.order_id = h.order_id
+    WHERE h.id > ? AND h.event_type = 'production_status' AND h.to_value = 'cetak'
+      AND j.production_status = 'cetak'`, after) as { cursor: number; count: number };
 }

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { AdminResult } from "@/components/admin-form";
 import { requireRole } from "@/lib/auth";
-import { getDatabase } from "@/lib/db";
+import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { formText } from "@/lib/form-values";
 import { hashPassword, isUsername, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password";
 import { isRole, type Role } from "@/lib/roles";
@@ -16,8 +16,8 @@ function validPassword(value: FormDataEntryValue | null): value is string {
     value.length <= MAX_PASSWORD_LENGTH && Boolean(value.trim());
 }
 
-function isActiveAdmin(id: number) {
-  return Boolean(getDatabase().prepare("SELECT 1 FROM users WHERE id = ? AND role = 'admin' AND active = 1").get(id));
+function readActiveAdmin(db: DatabaseQueries, id: number) {
+  return db.value<number>("SELECT 1 FROM users WHERE id = ? AND role = 'admin' AND active = 1", id);
 }
 
 export async function addUser(form: FormData): Promise<AdminResult> {
@@ -30,14 +30,14 @@ export async function addUser(form: FormData): Promise<AdminResult> {
   if (!validPassword(password)) return { error: passwordError };
   const hash = await hashPassword(password);
 
-  const db = getDatabase();
-  const result = db.transaction(() => {
-    if (!isActiveAdmin(admin.id)) return { error: "Akses admin sudah berubah." };
+  const db = await getDatabase();
+  const result = await db.transaction(async (db) => {
+    if (!await readActiveAdmin(db, admin.id)) return { error: "Akses admin sudah berubah." };
     const now = Date.now();
-    const inserted = db.prepare(`INSERT INTO users (username, password_hash, role, created_at, updated_at)
-      VALUES (?,?,?,?,?) ON CONFLICT(username) DO NOTHING`).run(username, hash, role, now, now);
+    const inserted = await db.run(`INSERT INTO users (username, password_hash, role, created_at, updated_at)
+      VALUES (?,?,?,?,?) ON CONFLICT(username) DO NOTHING`, username, hash, role, now, now);
     return inserted.changes ? { message: "Pengguna ditambahkan." } : { error: "Nama pengguna sudah dipakai." };
-  }).immediate();
+  });
   if ("message" in result) revalidatePath("/admin/pengguna");
   return result;
 }
@@ -48,21 +48,21 @@ export async function saveUserAccess(id: number, form: FormData): Promise<AdminR
   const active = formText(form.get("active"));
   if (!isRole(role) || (active !== "0" && active !== "1")) return { error: "Pilih peran dan status akun yang valid." };
 
-  const db = getDatabase();
-  const outcome = db.transaction(() => {
-    if (!isActiveAdmin(admin.id)) return { error: "Akses admin sudah berubah." };
-    const user = db.prepare("SELECT role, active FROM users WHERE id = ?").get(id) as { role: Role; active: number } | undefined;
+  const db = await getDatabase();
+  const outcome = await db.transaction(async (db) => {
+    if (!await readActiveAdmin(db, admin.id)) return { error: "Akses admin sudah berubah." };
+    const user = await db.get("SELECT role, active FROM users WHERE id = ?", id) as { role: Role; active: number } | undefined;
     if (!user) return { error: "Pengguna tidak ditemukan." };
     if (user.role === role && user.active === Number(active)) return { changed: false };
     if (user.role === "admin" && user.active === 1 && (role !== "admin" || active !== "1") &&
-      !db.prepare("SELECT 1 FROM users WHERE role = 'admin' AND active = 1 AND id <> ?").get(id)) {
+      !await db.get("SELECT 1 FROM users WHERE role = 'admin' AND active = 1 AND id <> ?", id)) {
       return { error: "Aktifkan akun admin lain sebelum mengubah akses akun ini." };
     }
 
-    db.prepare("UPDATE users SET role = ?, active = ?, updated_at = ? WHERE id = ?").run(role, Number(active), Date.now(), id);
-    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+    await db.run("UPDATE users SET role = ?, active = ?, updated_at = ? WHERE id = ?", role, Number(active), Date.now(), id);
+    await db.run("DELETE FROM sessions WHERE user_id = ?", id);
     return { changed: true };
-  }).immediate();
+  });
 
   if (outcome.error) return { error: outcome.error };
   if (outcome.changed && admin.id === id) redirect("/login");
@@ -75,14 +75,14 @@ export async function resetUserPassword(id: number, form: FormData): Promise<Adm
   const password = form.get("password");
   if (!validPassword(password)) return { error: passwordError };
   const hash = await hashPassword(password);
-  const db = getDatabase();
-  const result = db.transaction(() => {
-    if (!isActiveAdmin(admin.id)) return { error: "Akses admin sudah berubah." };
-    const updated = db.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?").run(hash, Date.now(), id);
+  const db = await getDatabase();
+  const result = await db.transaction(async (db) => {
+    if (!await readActiveAdmin(db, admin.id)) return { error: "Akses admin sudah berubah." };
+    const updated = await db.run("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", hash, Date.now(), id);
     if (!updated.changes) return { error: "Pengguna tidak ditemukan." };
-    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+    await db.run("DELETE FROM sessions WHERE user_id = ?", id);
     return { message: "Kata sandi diubah. Pengguna perlu masuk lagi." };
-  }).immediate();
+  });
 
   if ("message" in result && admin.id === id) redirect("/login");
   return result;

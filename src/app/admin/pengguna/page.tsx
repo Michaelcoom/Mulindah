@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "Pengguna" };
 
 export default async function UsersPage() {
   const admin = await requireRole("admin");
-  const users = getDatabase().prepare("SELECT id, username, role, active FROM users ORDER BY active DESC, username").all() as
+  const users = await (await getDatabase()).all("SELECT id, username, role, active FROM users ORDER BY active DESC, username") as
     { id: number; username: string; role: Role; active: 0 | 1 }[];
 
   return (

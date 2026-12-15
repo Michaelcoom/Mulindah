@@ -1,6 +1,15 @@
 # Mulindah Print Shop
 
-Mulindah runs on one Windows PC. Staff use it from browsers on the shop LAN to create Surat Kerja (SK), issue Nota, upload production files, print receipts, and scan jobs through pickup. The interface is in Indonesian.
+Staff use Mulindah to create Surat Kerja (SK), issue Nota, print receipts, and scan jobs through pickup. The interface is in Indonesian.
+
+## Vercel and Turso
+
+1. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in the Vercel project's Production environment. Use the URL and a read/write token from your Turso database.
+2. For a fresh database, add `SHOP_ADMIN_PASSWORD` as a Production secret with a password you choose (8–128 characters), then deploy.
+3. Open Mulindah and sign in as `admin`. The app applies the database schema and creates the first admin when it connects. An existing active admin keeps their current password. After signing in, remove the setup secret from Vercel and redeploy to apply the change.
+4. Create the staff accounts under **Admin → Pengguna**. Cetak staff can enable the sound from **Ruang cetak**.
+
+This deployment stores users, sessions, orders, and production history in Turso. Production file uploads still require persistent object storage on Vercel. The Windows setup below supports file uploads and local backups.
 
 ## First setup
 
@@ -42,7 +51,7 @@ For a manual Windows configuration, note the current subnet, gateway, and DNS fr
 
 - **Designer** opens the order and creates its SKs. Foto enters **Cetak** immediately and can include several files. For other products, the designer uploads the artwork and marks design complete after DP or full payment is recorded.
 - **Kasir** creates the Nota from the SKs, records payment, and scans at pickup after full payment.
-- **Cetak** downloads production files, enters the operator's name to print an SK, and scans it when printing is finished.
+- **Cetak** downloads production files, enters the operator's name to print an SK, and scans it when printing is finished. On a phone, open **Ruang cetak**, tap **Aktifkan suara SK**, and keep the dashboard on screen to hear new SKs enter the queue.
 - **Admin** manages accounts and the product catalog. Open a detail page through **Pesanan** for **Koreksi pesanan** and **Riwayat pesanan**. For unpaid pickup, open **Scan** and enter a reason in the admin override.
 
 Choose the 80 mm roll size in the printer driver, use 100% scale, and turn off browser headers and footers. The scanner must read QR codes in USB keyboard mode and send Enter after the SKid. The **Scan** page also accepts typed SKids.

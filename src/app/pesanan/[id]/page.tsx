@@ -16,14 +16,14 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   const user = await requireRole("admin", "kasir", "designer");
   const orderId = readNonnegativeInteger((await params).id);
   if (!orderId) notFound();
-  const result = readOrder(orderId);
+  const result = await readOrder(orderId);
   if (!result) notFound();
 
   const { order, jobs } = result;
   const canManageNota = user.role === "admin" || user.role === "kasir";
   const canManageFiles = user.role === "admin" || user.role === "designer";
-  const billing = canManageNota ? readInvoice(order.id) : null;
-  const files = canManageFiles ? readActiveFiles(jobs.map((job) => job.id)) : null;
+  const billing = canManageNota ? await readInvoice(order.id) : null;
+  const files = canManageFiles ? await readActiveFiles(jobs.map((job) => job.id)) : null;
   const invoice = billing?.invoice;
   const invoiceJobs = jobs.map(({ id, product, option, quantity }) => ({ id, product, option, quantity }));
 

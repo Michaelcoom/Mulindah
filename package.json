@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "node scripts/next.mjs dev --hostname 0.0.0.0",
     "build": "node scripts/next.mjs build",
@@ -13,6 +15,8 @@
     "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
+    "@libsql/client": "0.18.0",
+    "@tursodatabase/serverless": "1.4.1",
     "better-sqlite3": "13.2.0",
     "next": "16.4.6",
     "qrcode": "1.5.4",

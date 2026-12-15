@@ -91,19 +91,19 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
   const orderId = typeof params.pesanan === "string" ? readNonnegativeInteger(params.pesanan) || null : null;
   const requested = typeof params.halaman === "string" ? Number(params.halaman) : 1;
   const page = requested > 0 && Number.isSafeInteger(requested) && Number.isSafeInteger(requested * PAGE_SIZE) ? requested : 1;
-  const db = getDatabase();
-  const entries = db.prepare(`SELECT h.id, h.event_type AS type, u.username AS actor, h.created_at AS date, h.order_id AS orderId,
+  const db = await getDatabase();
+  const entries = await db.all(`SELECT h.id, h.event_type AS type, u.username AS actor, h.created_at AS date, h.order_id AS orderId,
       o.customer_name AS customer, h.job_id AS jobId, i.id AS invoiceId, j.designer_username AS designer, j.printed_by AS lastOperator,
       h.entered_name AS enteredName, h.from_value AS "from", h.to_value AS "to", h.reason
     FROM history h JOIN users u ON u.id = h.actor_id JOIN orders o ON o.id = h.order_id
     LEFT JOIN jobs j ON j.id = h.job_id LEFT JOIN invoices i ON i.order_id = h.order_id
-    WHERE (@orderId IS NULL OR h.order_id = @orderId) AND (
-      @query = '' OR instr(lower(h.job_id), lower(@query)) > 0 OR instr(lower(i.id), lower(@query)) > 0 OR
-      instr(lower(o.customer_name), lower(@query)) > 0 OR instr(lower(u.username), lower(@query)) > 0 OR
-      instr(lower(j.designer_username), lower(@query)) > 0 OR instr(lower(h.entered_name), lower(@query)) > 0
+    WHERE (? IS NULL OR h.order_id = ?) AND (
+      ? = '' OR instr(lower(h.job_id), lower(?)) > 0 OR instr(lower(i.id), lower(?)) > 0 OR
+      instr(lower(o.customer_name), lower(?)) > 0 OR instr(lower(u.username), lower(?)) > 0 OR
+      instr(lower(j.designer_username), lower(?)) > 0 OR instr(lower(h.entered_name), lower(?)) > 0
     )
-    ORDER BY h.created_at DESC, h.id DESC LIMIT @limit OFFSET @offset`)
-    .all({ orderId, query, limit: PAGE_SIZE + 1, offset: (page - 1) * PAGE_SIZE }) as Row[];
+    ORDER BY h.created_at DESC, h.id DESC LIMIT ? OFFSET ?`,
+    orderId, orderId, query, query, query, query, query, query, query, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE) as Row[];
   const hasNext = entries.length > PAGE_SIZE;
 
   return (

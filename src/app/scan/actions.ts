@@ -17,13 +17,13 @@ function rejection(message: string, id?: string): ScanResult {
   return { status: "error", title: "Scan gagal", message, id };
 }
 
-function applyTransition(user: SessionUser, rawCode: string, overrideReason?: string): ScanResult {
+async function applyTransition(user: SessionUser, rawCode: string, overrideReason?: string): Promise<ScanResult> {
   const id = typeof rawCode === "string" ? rawCode.trim().toUpperCase() : "";
   if (!/^SK-[A-Z0-9-]{1,61}$/.test(id)) return rejection("Masukkan SKid yang diawali SK-.");
 
-  const db = getDatabase();
-  const result = db.transaction((): ScanResult => {
-    const job = readProductionJob(db, id);
+  const db = await getDatabase();
+  const result = await db.transaction(async (db): Promise<ScanResult> => {
+    const job = await readProductionJob(db, id);
     if (!job) return rejection("Surat kerja tidak ditemukan.", id);
     if (job.status === "diambil") return rejection("Pesanan sudah diambil.", id);
 
@@ -43,9 +43,9 @@ function applyTransition(user: SessionUser, rawCode: string, overrideReason?: st
 
     const next = forPrint ? "selesai" : "diambil";
     const now = Date.now();
-    db.prepare("UPDATE jobs SET production_status = ?, updated_at = ? WHERE id = ?").run(next, now, id);
-    db.prepare("UPDATE orders SET updated_at = ? WHERE id = ?").run(now, job.orderId);
-    recordHistory(db, {
+    await db.run("UPDATE jobs SET production_status = ?, updated_at = ? WHERE id = ?", next, now, id);
+    await db.run("UPDATE orders SET updated_at = ? WHERE id = ?", now, job.orderId);
+    await recordHistory(db, {
       actorId: user.id, orderId: job.orderId, jobId: id, type: "production_status",
       from: job.status, to: next, reason: paymentBlocked ? overrideReason : undefined, at: now,
     });
@@ -53,7 +53,7 @@ function applyTransition(user: SessionUser, rawCode: string, overrideReason?: st
       status: "success", title: forPrint ? "Dah bisa diambil" : "Pesanan sudah diambil",
       message: paymentBlocked ? "Pengambilan dicatat dengan alasan dari admin." : undefined, ...context,
     };
-  }).immediate();
+  });
 
   if (result.status === "success") {
     revalidatePath("/dashboard/[role]", "page");

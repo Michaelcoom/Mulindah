@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "Pesanan baru" };
 
 export default async function NewOrderPage() {
   const user = await requireRole("designer");
-  const products = readProductTypes();
+  const products = await readProductTypes();
 
   return (
     <>

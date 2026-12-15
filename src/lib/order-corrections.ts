@@ -1,7 +1,6 @@
 import "server-only";
 
-import type Database from "better-sqlite3";
-import { getDatabase } from "@/lib/db";
+import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { formText, validCustomerName, validPhoneNumber } from "@/lib/form-values";
 import { recordHistory } from "@/lib/history";
 import { isApproved, PAYMENT_METHOD, PRODUCTION_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
@@ -11,11 +10,11 @@ import { isUsername } from "@/lib/password";
 type FieldValues = Record<string, string | number | null>;
 type HistoryContext = { actorId: number; orderId: number; jobId?: string; reason?: string; at: number };
 
-function logCorrection(db: Database.Database, context: HistoryContext, before: FieldValues, after: FieldValues) {
+async function logCorrection(db: DatabaseQueries, context: HistoryContext, before: FieldValues, after: FieldValues) {
   const changed = Object.keys(after).filter((key) => before[key] !== after[key]);
   if (!changed.length) return false;
   const select = (values: FieldValues) => Object.fromEntries(changed.map((key) => [key, values[key]]));
-  recordHistory(db, { ...context, type: "admin_edit", from: JSON.stringify(select(before)), to: JSON.stringify(select(after)) });
+  await recordHistory(db, { ...context, type: "admin_edit", from: JSON.stringify(select(before)), to: JSON.stringify(select(after)) });
   return true;
 }
 
@@ -75,14 +74,14 @@ function readCorrectedPayment(form: FormData, total: number, previous: PaymentSt
   return { total, paid, method: (method || null) as PaymentMethod | null, status };
 }
 
-export function correctOrder(actorId: number, orderId: number, form: FormData) {
-  const db = getDatabase();
-  return db.transaction(() => {
-    const result = readOrder(orderId);
+export async function correctOrder(actorId: number, orderId: number, form: FormData) {
+  const db = await getDatabase();
+  return db.transaction(async (db) => {
+    const result = await readOrder(orderId, db);
     if (!result) throw new OrderInputError("Pesanan tidak ditemukan.");
     const { order, jobs } = result;
     checkRevision(form.get("revision"), order.updatedAt);
-    const billing = readInvoice(orderId);
+    const billing = await readInvoice(orderId, db);
     const invoice = billing?.invoice;
     if (invoice) checkRevision(form.get("invoiceRevision"), invoice.updatedAt);
 
@@ -92,7 +91,7 @@ export function correctOrder(actorId: number, orderId: number, form: FormData) {
     if (!validCustomerName(customerName) || !validPhoneNumber(phoneNumber)) throw new OrderInputError("Periksa nama dan nomor HP pelanggan.");
     if (reason.length > 500) throw new OrderInputError("Alasan maksimal 500 karakter.");
 
-    const products = readProductTypes(true);
+    const products = await readProductTypes(true, db);
     const lines = jobs.map((job) => readCorrection(job, form, products, Boolean(invoice)));
     const total = lines.reduce((sum, line) => sum + line.quantity * (line.price ?? 0), 0);
     const payment = invoice ? readCorrectedPayment(form, total, invoice.paymentStatus) : null;
@@ -110,12 +109,12 @@ export function correctOrder(actorId: number, orderId: number, form: FormData) {
 
     const at = Math.max(Date.now(), order.updatedAt + 1, (invoice?.updatedAt ?? 0) + 1);
     const context = { actorId, orderId, reason: reason || undefined, at };
-    let changed = logCorrection(db, context, { customerName: order.customerName, phoneNumber: order.phoneNumber }, { customerName, phoneNumber });
-    const updateJob = db.prepare(`UPDATE jobs SET product_type_id = ?, product_option_id = ?, width = ?, height = ?,
+    let changed = await logCorrection(db, context, { customerName: order.customerName, phoneNumber: order.phoneNumber }, { customerName, phoneNumber });
+    const updateJob = `UPDATE jobs SET product_type_id = ?, product_option_id = ?, width = ?, height = ?,
       dimension_unit = ?, quantity = ?, production_status = ?, designer_username = ?, printed_by = ?, printed_at = ?, updated_at = ?
-      WHERE id = ?`);
-    const upsertPrice = db.prepare(`INSERT INTO invoice_items (job_id, order_id, unit_price) VALUES (?,?,?)
-      ON CONFLICT(job_id) DO UPDATE SET unit_price = excluded.unit_price`);
+      WHERE id = ?`;
+    const upsertPrice = `INSERT INTO invoice_items (job_id, order_id, unit_price) VALUES (?,?,?)
+      ON CONFLICT(job_id) DO UPDATE SET unit_price = excluded.unit_price`;
 
     for (const line of lines) {
       const { job, type, option, width, height, unit, quantity, status, designer, operator, price } = line;
@@ -123,7 +122,7 @@ export function correctOrder(actorId: number, orderId: number, form: FormData) {
       const statusChanged = status !== job.productionStatus;
       const printedAt = operator ? job.printedAt ?? at : null;
       const jobContext = { ...context, jobId: job.id };
-      const detailChanged = logCorrection(db, jobContext, {
+      const detailChanged = await logCorrection(db, jobContext, {
         product: job.product, option: job.option, width: job.width, height: job.height, unit: job.unit, quantity: job.quantity,
         designer: job.designerUsername, operator: job.printedBy, printedAt: job.printedAt, price: oldPrice,
       }, {
@@ -131,34 +130,33 @@ export function correctOrder(actorId: number, orderId: number, form: FormData) {
         designer, operator, printedAt, price,
       });
       if (statusChanged) {
-        recordHistory(db, { ...jobContext, type: "production_status", from: job.productionStatus, to: status });
+        await recordHistory(db, { ...jobContext, type: "production_status", from: job.productionStatus, to: status });
       }
       if (statusChanged || detailChanged) {
-        updateJob.run(type.id, option?.id ?? null, width, height, unit, quantity, status, designer, operator, printedAt,
+        await db.run(updateJob, type.id, option?.id ?? null, width, height, unit, quantity, status, designer, operator, printedAt,
           Math.max(at, job.updatedAt + 1), job.id);
         changed = true;
       }
-      if (price !== null && price !== oldPrice) upsertPrice.run(job.id, orderId, price);
+      if (price !== null && price !== oldPrice) await db.run(upsertPrice, job.id, orderId, price);
     }
 
     if (invoice && payment) {
       const statusChanged = payment.status !== invoice.paymentStatus;
-      const detailChanged = logCorrection(db, context, { total: invoice.total, paid: invoice.paid, method: invoice.paymentMethod },
+      const detailChanged = await logCorrection(db, context, { total: invoice.total, paid: invoice.paid, method: invoice.paymentMethod },
         { total: payment.total, paid: payment.paid, method: payment.method });
       if (statusChanged) {
-        recordHistory(db, { ...context, type: "payment_status", from: invoice.paymentStatus, to: payment.status });
+        await recordHistory(db, { ...context, type: "payment_status", from: invoice.paymentStatus, to: payment.status });
       }
       if (statusChanged || detailChanged) {
-        db.prepare("UPDATE invoices SET total_amount = ?, paid_amount = ?, payment_method = ?, payment_status = ?, updated_at = ? WHERE order_id = ?")
-          .run(payment.total, payment.paid, payment.method, payment.status, at, orderId);
+        await db.run("UPDATE invoices SET total_amount = ?, paid_amount = ?, payment_method = ?, payment_status = ?, updated_at = ? WHERE order_id = ?",
+          payment.total, payment.paid, payment.method, payment.status, at, orderId);
         changed = true;
       }
     }
 
     if (changed) {
-      db.prepare("UPDATE orders SET customer_name = ?, phone_number = ?, updated_at = ? WHERE id = ?")
-        .run(customerName, phoneNumber, at, orderId);
+      await db.run("UPDATE orders SET customer_name = ?, phone_number = ?, updated_at = ? WHERE id = ?", customerName, phoneNumber, at, orderId);
     }
     return changed;
-  }).immediate();
+  });
 }

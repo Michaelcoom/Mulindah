@@ -9,7 +9,7 @@ import { OrderInputError } from "@/lib/orders";
 export async function saveCorrection(orderId: number, form: FormData): Promise<AdminResult> {
   const user = await requireRole("admin");
   try {
-    if (!correctOrder(user.id, orderId, form)) return { message: "Data pesanan sudah sesuai." };
+    if (!await correctOrder(user.id, orderId, form)) return { message: "Data pesanan sudah sesuai." };
   } catch (error) {
     if (error instanceof OrderInputError) return { error: error.message };
     throw error;

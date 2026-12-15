@@ -12,7 +12,7 @@ const SESSION_SECONDS = 12 * 60 * 60;
 const COOKIE_OPTIONS = {
   httpOnly: true,
   sameSite: "lax",
-  secure: process.env.SHOP_SECURE_COOKIE === "1",
+  secure: process.env.VERCEL === "1" || process.env.SHOP_SECURE_COOKIE === "1",
   path: "/",
 } as const;
 
@@ -26,10 +26,9 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   const cookie = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!cookie || !/^[a-f0-9]{64}$/.test(cookie)) return null;
 
-  const user = getDatabase().prepare(`SELECT u.id, u.username, u.role
+  const user = await (await getDatabase()).get(`SELECT u.id, u.username, u.role
     FROM sessions AS s JOIN users AS u ON u.id = s.user_id
-    WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`)
-    .get(hashToken(cookie), Date.now()) as SessionUser | undefined;
+    WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`, hashToken(cookie), Date.now()) as SessionUser | undefined;
 
   return user ?? null;
 });
@@ -51,18 +50,16 @@ export async function startSession(userId: number, passwordHash: string): Promis
   const previous = jar.get(SESSION_COOKIE)?.value;
   const token = randomBytes(32).toString("hex");
   const now = Date.now();
-  const db = getDatabase();
+  const db = await getDatabase();
 
-  const role = db.transaction(() => {
-    const currentRole = db.prepare("SELECT role FROM users WHERE id = ? AND active = 1 AND password_hash = ?")
-      .pluck().get(userId, passwordHash) as Role | undefined;
+  const role = await db.transaction(async (db) => {
+    const currentRole = await db.value("SELECT role FROM users WHERE id = ? AND active = 1 AND password_hash = ?", userId, passwordHash) as Role | undefined;
     if (!currentRole) return null;
-    db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now);
-    if (previous) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(previous));
-    db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
-      .run(hashToken(token), userId, now + SESSION_SECONDS * 1000);
+    await db.run("DELETE FROM sessions WHERE expires_at <= ?", now);
+    if (previous) await db.run("DELETE FROM sessions WHERE token_hash = ?", hashToken(previous));
+    await db.run("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)", hashToken(token), userId, now + SESSION_SECONDS * 1000);
     return currentRole;
-  }).immediate();
+  });
 
   if (role) jar.set(SESSION_COOKIE, token, { ...COOKIE_OPTIONS, maxAge: SESSION_SECONDS });
   return role;
@@ -71,6 +68,6 @@ export async function startSession(userId: number, passwordHash: string): Promis
 export async function endSession(): Promise<void> {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
-  if (token) getDatabase().prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
+  if (token) await (await getDatabase()).run("DELETE FROM sessions WHERE token_hash = ?", hashToken(token));
   jar.set(SESSION_COOKIE, "", { ...COOKIE_OPTIONS, maxAge: 0 });
 }

@@ -14,12 +14,12 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
   await requireRole("admin");
   const id = readNonnegativeInteger((await params).id);
   if (!id) notFound();
-  const result = readOrder(id);
+  const result = await readOrder(id);
   if (!result) notFound();
   const { order, jobs } = result;
-  const billing = readInvoice(id);
+  const billing = await readInvoice(id);
   const invoice = billing?.invoice;
-  const products = readProductTypes(true);
+  const products = await readProductTypes(true);
 
   return (
     <>

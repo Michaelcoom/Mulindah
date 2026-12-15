@@ -5,14 +5,15 @@ import { JobFileLink } from "@/components/job-file-links";
 import { PaymentBadge, StatusBadge } from "@/components/status-badge";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { requireRole } from "@/lib/auth";
-import { readDashboard } from "@/lib/dashboard";
+import { readDashboard, readPrintQueueCursor } from "@/lib/dashboard";
 import { isApproved, PRODUCTION_STATUS } from "@/lib/order-values";
 import { readActiveFiles, readRecentOperators } from "@/lib/production";
 import { isRole, ROLE_LABEL, ROLES, type Role } from "@/lib/roles";
 import { OperatorPrint } from "./operator-print";
+import { PrintQueueSound } from "./print-queue-sound";
 
 type PageProps = { params: Promise<{ role: string }>; searchParams: Promise<{ halaman?: string | string[] }> };
-type Job = ReturnType<typeof readDashboard>["jobs"][number];
+type Job = Awaited<ReturnType<typeof readDashboard>>["jobs"][number];
 
 const numberFormat = new Intl.NumberFormat("id-ID");
 
@@ -40,9 +41,10 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
   const requested = typeof halaman === "string" ? Number(halaman) : 1;
   const isQueue = role === "designer" || role === "cetak";
   const page = isQueue && Number.isSafeInteger(requested) && requested > 0 && Number.isSafeInteger(requested * 20) ? requested : 1;
-  const { view, metrics, jobs, hasNext } = readDashboard(role, page);
-  const files = role === "cetak" ? readActiveFiles(jobs.map((job) => job.id)) : null;
-  const names = user.role === "cetak" ? readRecentOperators() : [];
+  const printQueueCursor = user.role === "cetak" ? await readPrintQueueCursor() : null;
+  const { view, metrics, jobs, hasNext } = await readDashboard(role, page);
+  const files = role === "cetak" ? await readActiveFiles(jobs.map((job) => job.id)) : null;
+  const names = user.role === "cetak" ? await readRecentOperators() : [];
 
   return (
     <>
@@ -53,6 +55,7 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
           {user.role === "designer" && <Link href="/pesanan/baru" className="action-primary">Pesanan baru</Link>}
           {(user.role === "cetak" || user.role === "kasir") && <Link href="/scan" className="action-primary">Scan SK</Link>}
         </div>
+        {printQueueCursor !== null && <PrintQueueSound key={user.id} initialCursor={printQueueCursor} />}
         {user.role === "admin" && (
           <nav aria-label="Dasbor per peran" className="mt-5 flex flex-wrap gap-1.5">
             {ROLES.map((item) => (

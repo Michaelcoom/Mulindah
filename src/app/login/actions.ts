@@ -17,8 +17,7 @@ export async function login(_state: LoginState, formData: FormData): Promise<Log
     return { error };
   }
 
-  const user = getDatabase().prepare("SELECT id, password_hash FROM users WHERE username = ? AND active = 1")
-    .get(username) as { id: number; password_hash: string } | undefined;
+  const user = await (await getDatabase()).get("SELECT id, password_hash FROM users WHERE username = ? AND active = 1", username) as { id: number; password_hash: string } | undefined;
   const valid = await verifyPassword(password, user?.password_hash);
   if (!user || !valid) return { error };
 
