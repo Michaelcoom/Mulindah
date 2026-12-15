@@ -179,13 +179,39 @@ async function openHostedDatabase(url: string, authToken: string): Promise<ShopD
   return { ...remoteQueries(client), transaction, close: () => client.close() };
 }
 
-async function migrate(db: ShopDatabase) {
+async function readHostedVersion(db: DatabaseQueries) {
+  const exists = await db.value("SELECT 1 FROM sqlite_schema WHERE name = 'mulindah_schema' AND type = 'table'");
+  if (exists) return db.value<number>("SELECT version FROM mulindah_schema WHERE id = 1");
+}
+
+async function readLegacyHostedVersion(db: DatabaseQueries) {
+  const tables = await db.values<string>(`SELECT name FROM sqlite_schema WHERE type = 'table'
+    AND name IN ('users', 'orders', 'job_files', 'history')`);
+  if (!tables.length) return 0;
+  if (tables.length !== 4) throw new Error("The existing Mulindah database has an incomplete schema.");
+
+  // Earlier deployments tracked their version in the SQLite header.
+  const orders = await db.all<{ name: string }>("PRAGMA table_info('orders')");
+  const files = await db.all<{ name: string }>("PRAGMA table_info('job_files')");
+  const history = await db.all<{ name: string }>("PRAGMA table_info('history')");
+  const hasRequestKey = orders.some(({ name }) => name === "request_key");
+  const hasUploadKey = files.some(({ name }) => name === "upload_key");
+  const hasPrintOpenedAt = history.some(({ name }) => name === "print_opened_at");
+  if (hasUploadKey !== hasPrintOpenedAt || (hasUploadKey && !hasRequestKey)) {
+    throw new Error("The existing Mulindah database has an incomplete migration.");
+  }
+  return hasUploadKey ? 3 : hasRequestKey ? 2 : 1;
+}
+
+async function migrate(db: ShopDatabase, hosted: boolean) {
+  const readVersion = hosted ? readHostedVersion : (connection: DatabaseQueries) => connection.value<number>("PRAGMA user_version");
   let stage: DatabaseSetupStage = "schema-version";
   try {
-    if (await db.value<number>("PRAGMA user_version") === migrations.length) return;
+    if (await readVersion(db) === migrations.length) return;
 
     await db.transaction(async (tx) => {
-      const version = await tx.value<number>("PRAGMA user_version");
+      const storedVersion = await readVersion(tx);
+      const version = storedVersion ?? (hosted ? await readLegacyHostedVersion(tx) : undefined);
       if (version === undefined || version < 0 || version > migrations.length) {
         throw new Error(`Unsupported database schema version: ${version}`);
       }
@@ -196,7 +222,15 @@ async function migrate(db: ShopDatabase) {
         await tx.exec(sql);
       }
       stage = "schema-version";
-      if (version !== migrations.length) await tx.exec(`PRAGMA user_version = ${migrations.length}`);
+      if (hosted && storedVersion !== migrations.length) {
+        await tx.run(`CREATE TABLE IF NOT EXISTS mulindah_schema (
+          id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL
+        ) STRICT`);
+        await tx.run(`INSERT INTO mulindah_schema (id, version) VALUES (1, ?)
+          ON CONFLICT(id) DO UPDATE SET version = excluded.version`, migrations.length);
+      } else if (!hosted && version !== migrations.length) {
+        await tx.exec(`PRAGMA user_version = ${migrations.length}`);
+      }
     });
   } catch (error) {
     if (error instanceof Error && /\b(?:401|403|SQLITE_AUTH|SQLITE_READONLY|AUTH_JWT_INVALID)\b|not authorized|read.only|permission denied/i.test(error.message)) {
@@ -230,7 +264,7 @@ async function openDatabase() {
   try {
     db = url && token ? await openHostedDatabase(url, token) : openLocalDatabase();
     stage = "schema";
-    await migrate(db);
+    await migrate(db, Boolean(url));
     stage = "admin";
     const password = process.env.SHOP_ADMIN_PASSWORD;
     if (url && password && !await db.value("SELECT 1 FROM users WHERE role = 'admin' AND active = 1 LIMIT 1")) {
