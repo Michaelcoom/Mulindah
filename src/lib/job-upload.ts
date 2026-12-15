@@ -1,4 +1,5 @@
-import { MAX_JOB_FILE_BYTES } from "@/lib/upload-limit";
+import type { UploadPreparation } from "@/lib/production-files";
+import { JOB_FILE_CONTENT_TYPE, MAX_JOB_FILE_BYTES } from "@/lib/upload-limit";
 
 export type SelectedFile = { file: File; key: string };
 export type UploadProgress = { label: string; percent: number };
@@ -17,11 +18,11 @@ export function validateUploadFiles(files: SelectedFile[]) {
   }
 }
 
-function uploadFile(jobId: string, { file, key }: SelectedFile, replaces: number | null, progress: (percent: number) => void) {
+function uploadLocalFile(url: string, { file, key }: SelectedFile, replaces: number | null, progress: (percent: number) => void) {
   return new Promise<void>((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("POST", `/api/sk/${encodeURIComponent(jobId)}/files`);
-    request.setRequestHeader("Content-Type", "application/octet-stream");
+    request.open("POST", url);
+    request.setRequestHeader("Content-Type", JOB_FILE_CONTENT_TYPE);
     request.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
     request.setRequestHeader("X-Upload-Key", key);
     if (replaces !== null) request.setRequestHeader("X-Replaces-File", String(replaces));
@@ -36,6 +37,47 @@ function uploadFile(jobId: string, { file, key }: SelectedFile, replaces: number
     request.onerror = () => reject(new Error(`Sambungan terputus saat mengunggah ${file.name}. Coba lagi.`));
     request.send(file);
   });
+}
+
+async function uploadFile(jobId: string, selected: SelectedFile, replaces: number | null, progress: (percent: number) => void) {
+  const { file, key } = selected;
+  const url = `/api/sk/${encodeURIComponent(jobId)}/files`;
+  const failed = `Unggahan ${file.name} gagal. Coba lagi.`;
+
+  async function requestUpload(action: "prepare" | "complete"): Promise<UploadPreparation> {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, key, name: file.name, size: file.size, replaces }),
+    }).catch(() => {
+      throw new Error(`Sambungan terputus saat mengunggah ${file.name}. Coba lagi.`);
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result) throw new Error(result?.error ?? failed);
+    return result;
+  }
+
+  const prepared = await requestUpload("prepare");
+  if ("id" in prepared) {
+    progress(100);
+    return;
+  }
+  if (prepared.mode === "local") return uploadLocalFile(url, selected, replaces, progress);
+
+  if (!prepared.uploaded) {
+    const { put } = await import("@vercel/blob/client");
+    await put(prepared.pathname, file, {
+      access: "private",
+      token: prepared.token,
+      contentType: JOB_FILE_CONTENT_TYPE,
+      multipart: file.size >= 100 * 1024 * 1024,
+      onUploadProgress: ({ percentage }) => progress(Math.round(percentage)),
+    }).catch(() => {
+      throw new Error(`Pengiriman ${file.name} ke penyimpanan gagal. Coba lagi.`);
+    });
+  }
+  progress(100);
+  if (!("id" in await requestUpload("complete"))) throw new Error(failed);
 }
 
 export async function uploadJobs(

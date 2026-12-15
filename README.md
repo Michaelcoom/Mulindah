@@ -9,7 +9,11 @@ Staff use Mulindah to create Surat Kerja (SK), issue Nota, print receipts, and s
 3. Open Mulindah and sign in as `admin`. The app applies the database schema and creates the first admin when it connects. An existing active admin keeps their current password. After signing in, remove the setup secret from Vercel and redeploy to apply the change.
 4. Create the staff accounts under **Admin → Pengguna**. Cetak staff can enable the sound from **Ruang cetak**.
 
-This deployment stores users, sessions, orders, and production history in Turso. Production file uploads still require persistent object storage on Vercel. The Windows setup below supports file uploads and local backups.
+### Production files on Vercel
+
+In the Mulindah project, open **Storage**, create a **Private Blob** store, and connect it to **Production**. Vercel adds `BLOB_READ_WRITE_TOKEN` to the project. Redeploy after connecting the store. [Vercel Blob setup](https://vercel.com/docs/vercel-blob/client-upload)
+
+Mulindah stores accounts, orders, and file records in Turso. Staff browsers upload production files directly to Blob. Downloads require an authorized Mulindah account and use a short-lived link. The Windows setup below stores files on the shop PC and supports local backups.
 
 ## First setup
 

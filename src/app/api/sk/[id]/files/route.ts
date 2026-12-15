@@ -1,6 +1,6 @@
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth";
-import { FileRequestError, storeJobFile } from "@/lib/production-files";
+import { FileRequestError, handleJobFileUpload } from "@/lib/production-files";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
@@ -15,10 +15,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
   const { id } = await params;
   try {
-    const fileId = await storeJobFile(request, id, user.id);
-    revalidatePath("/dashboard/cetak");
-    revalidatePath("/pesanan/[id]", "page");
-    return Response.json({ id: fileId });
+    const result = await handleJobFileUpload(request, id, user.id);
+    if ("id" in result) {
+      revalidatePath("/dashboard/cetak");
+      revalidatePath("/pesanan/[id]", "page");
+    }
+    return Response.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof FileRequestError) return Response.json({ error: error.message }, { status: error.status });
     if (request.signal.aborted) return Response.json({ error: "Unggahan terputus. Coba lagi." }, { status: 400 });

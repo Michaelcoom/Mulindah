@@ -14,8 +14,11 @@ type RunInTransaction = <T>(work: (db: DatabaseTransaction) => Promise<T>) => Pr
 type DatabaseSetupStage = "configuration" | "connection" | "schema-version" | "schema-files" | "schema-write" | "schema" | "admin";
 
 export class DatabaseSetupError extends Error {
-  constructor(public readonly stage: DatabaseSetupStage, cause?: unknown) {
+  readonly stage: DatabaseSetupStage;
+
+  constructor(stage: DatabaseSetupStage, cause?: unknown) {
     super(`Database setup failed during ${stage}.`, { cause });
+    this.stage = stage;
   }
 }
 

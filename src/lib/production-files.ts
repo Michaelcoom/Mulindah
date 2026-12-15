@@ -1,17 +1,23 @@
 import "server-only";
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream, renameSync } from "node:fs";
 import { mkdir, open, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
+import { BlobNotFoundError, del, head, issueSignedToken, presignUrl } from "@vercel/blob";
+import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
-import { readProductionJob, uploadRestriction, type JobFile } from "@/lib/production";
-import { MAX_JOB_FILE_BYTES } from "@/lib/upload-limit";
+import { readProductionJob, uploadRestriction } from "@/lib/production";
+import { JOB_FILE_CONTENT_TYPE, MAX_JOB_FILE_BYTES } from "@/lib/upload-limit";
 
-type StoredFile = JobFile & { storageName: string; uploaderId: number };
+type StoredLocation = { storageName: string; name: string };
+type Upload = { key: string; name: string; replaces: number | null; size: number | null };
+type SizedUpload = Upload & { size: number };
+export type UploadPreparation = { mode: "local" } | { id: number } |
+  { mode: "blob"; uploaded: true } | { mode: "blob"; uploaded: false; pathname: string; token: string };
 
 export class FileRequestError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -19,8 +25,12 @@ export class FileRequestError extends Error {
   }
 }
 
+function validateJobId(jobId: string) {
+  if (!/^SK-[A-Z0-9-]{1,61}$/.test(jobId)) throw new FileRequestError("Surat kerja tidak ditemukan.", 404);
+}
+
 function jobDirectory(jobId: string) {
-  if (!/^SK-[A-Z0-9-]+$/.test(jobId)) throw new FileRequestError("Surat kerja tidak ditemukan.", 404);
+  validateJobId(jobId);
   return join(resolve(/* turbopackIgnore: true */ process.env.SHOP_UPLOAD_DIR || "uploads"), jobId);
 }
 
@@ -29,88 +39,151 @@ function storagePath(jobId: string, storageName: string) {
   return join(jobDirectory(jobId), storageName);
 }
 
-async function findUpload(db: DatabaseQueries, jobId: string, key: string) {
-  return await db.get(`SELECT id, uploaded_by AS uploaderId, original_name AS name, size_bytes AS size
-    FROM job_files WHERE job_id = ? AND upload_key = ?`, jobId, key) as
-    Pick<StoredFile, "id" | "uploaderId" | "name" | "size"> | undefined;
+function blobStorageEnabled() {
+  return process.env.VERCEL === "1" || Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+}
+
+function blobToken() {
+  const token = process.env.BLOB_READ_WRITE_TOKEN?.trim();
+  if (!token) throw new FileRequestError("Penyimpanan file belum terhubung. Hubungkan Vercel Blob Private ke proyek ini.", 503);
+  return token;
+}
+
+function blobPath(jobId: string, { storageName, name }: StoredLocation) {
+  validateJobId(jobId);
+  const key = /^blob:([a-f0-9]{64})$/.exec(storageName)?.[1];
+  if (!key) throw new FileRequestError("File tidak ditemukan.", 404);
+  const filename = name.replace(/[?#%]/g, "_");
+  return "mulindah/" + jobId + "/" + key + "/" + (/^\.+$/.test(filename) ? "file" : filename);
+}
+
+function validateUpload({ key, name, replaces, size }: Record<string, unknown>): Upload {
+  const filename = typeof name === "string" ? name.trim() : "";
+  if (typeof key !== "string" || !/^[a-f0-9]{32}$/.test(key) || !filename || filename.length > 255
+    || /[\u0000-\u001f\u007f/\\]/.test(filename)) {
+    throw new FileRequestError("Nama atau identitas file tidak valid.", 400);
+  }
+  if (replaces !== null && (typeof replaces !== "number" || !Number.isSafeInteger(replaces) || replaces < 1)) {
+    throw new FileRequestError("File yang akan diganti tidak valid.", 400);
+  }
+  if (size !== null) {
+    if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 1) {
+      throw new FileRequestError("Pilih file yang berisi data.", 400);
+    }
+    if (size > MAX_JOB_FILE_BYTES) throw new FileRequestError("Ukuran file melebihi 500 MB.", 413);
+  }
+  return { key, name: filename, replaces, size };
+}
+
+async function existingUploadId(db: DatabaseQueries, jobId: string, userId: number, { key, name, size }: Upload) {
+  const existing = await db.get<{ id: number; uploaderId: number; name: string; size: number }>(
+    "SELECT id, uploaded_by AS uploaderId, original_name AS name, size_bytes AS size FROM job_files WHERE job_id = ? AND upload_key = ?",
+    jobId, key,
+  );
+  if (!existing) return null;
+  if (existing.uploaderId !== userId || existing.name !== name || (size !== null && existing.size !== size)) {
+    throw new FileRequestError("Identitas unggahan sudah digunakan untuk file lain.", 409);
+  }
+  return existing.id;
 }
 
 async function fileToReplace(db: DatabaseQueries, jobId: string, replaces: number | null, requiresDesign: boolean) {
   if (replaces !== null) {
-    const file = await db.value("SELECT storage_name FROM job_files WHERE id = ? AND job_id = ? AND replaced_at IS NULL", replaces, jobId) as string | undefined;
+    const file = await db.get<StoredLocation>(
+      "SELECT storage_name AS storageName, original_name AS name FROM job_files WHERE id = ? AND job_id = ? AND replaced_at IS NULL",
+      replaces, jobId,
+    );
     if (!file) throw new FileRequestError("File sudah berubah. Muat ulang halaman untuk memilih file terbaru.", 409);
     return file;
   }
-  if (requiresDesign && await db.get("SELECT 1 FROM job_files WHERE job_id = ? AND replaced_at IS NULL", jobId)) {
+  if (requiresDesign && await db.value("SELECT 1 FROM job_files WHERE job_id = ? AND replaced_at IS NULL", jobId)) {
     throw new FileRequestError("File desain sudah ada. Pilih Ganti file untuk memperbaruinya.", 409);
   }
   return null;
 }
 
-async function checkUploadJob(db: DatabaseQueries, jobId: string, userId: number) {
-  const user = await db.get("SELECT role, username FROM users WHERE id = ? AND active = 1", userId) as
-    { role: string; username: string } | undefined;
+async function checkUploadJob(db: DatabaseQueries, jobId: string, userId: number, replaces: number | null) {
+  const user = await db.get<{ role: string; username: string }>("SELECT role, username FROM users WHERE id = ? AND active = 1", userId);
   if (user?.role !== "designer" && user?.role !== "admin") throw new FileRequestError("Anda tidak memiliki akses untuk mengunggah file.", 403);
   const job = await readProductionJob(db, jobId);
   if (!job) throw new FileRequestError("Surat kerja tidak ditemukan.", 404);
   const restriction = uploadRestriction(job);
   if (restriction) throw new FileRequestError(restriction, 409);
-  return { ...job, designerUsername: job.requiresDesign && user.role === "designer" ? user.username : null };
+  const replaced = await fileToReplace(db, jobId, replaces, Boolean(job.requiresDesign));
+  return { replaced, designerUsername: job.requiresDesign && user.role === "designer" ? user.username : null };
 }
 
-function removeFile(path: string) {
+function removeLocalFile(path: string) {
   return rm(path, { force: true }).catch((error: unknown) => {
-    console.error("Could not remove an inactive upload:", error);
+    console.error("Could not remove an inactive local upload:", error);
   });
 }
 
-export async function storeJobFile(request: Request, jobId: string, userId: number) {
-  if (process.env.VERCEL === "1") {
-    throw new FileRequestError("Penyimpanan file produksi untuk Vercel belum tersedia.", 503);
+async function registerUpload(jobId: string, userId: number, upload: SizedUpload, storageName: string, installFile?: () => void) {
+  const db = await getDatabase();
+  const result = await db.transaction(async (tx) => {
+    const saved = await existingUploadId(tx, jobId, userId, upload);
+    if (saved !== null) return { id: saved, replaced: null };
+    const { replaced, designerUsername } = await checkUploadJob(tx, jobId, userId, upload.replaces);
+    installFile?.();
+    const now = Date.now();
+    const file = await tx.run(
+      "INSERT INTO job_files (job_id, original_name, storage_name, size_bytes, uploaded_by, created_at, upload_key) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      jobId, upload.name, storageName, upload.size, userId, now, upload.key,
+    );
+    if (replaced) await tx.run("UPDATE job_files SET replaced_at = ? WHERE id = ?", now, upload.replaces);
+    await tx.run("UPDATE jobs SET updated_at = ?, designer_username = COALESCE(?, designer_username) WHERE id = ?",
+      now, designerUsername, jobId);
+    return { id: Number(file.lastInsertRowid), replaced };
+  });
+
+  if (result.replaced) {
+    const { replaced } = result;
+    try {
+      if (replaced.storageName.startsWith("blob:")) {
+        await del(blobPath(jobId, replaced), { token: blobToken() });
+      } else {
+        await removeLocalFile(storagePath(jobId, replaced.storageName));
+      }
+    } catch (error) {
+      console.error("Could not remove a replaced upload:", error);
+    }
   }
-  const uploadKey = request.headers.get("x-upload-key") ?? "";
-  let name = "";
+  return result.id;
+}
+
+async function storeLocalFile(request: Request, jobId: string, userId: number) {
+  if (blobStorageEnabled()) {
+    blobToken();
+    throw new FileRequestError("Muat ulang halaman untuk mengunggah ke penyimpanan cloud.", 400);
+  }
+  let name: string;
   try {
-    name = decodeURIComponent(request.headers.get("x-file-name") ?? "").trim();
+    name = decodeURIComponent(request.headers.get("x-file-name") ?? "");
   } catch {
     throw new FileRequestError("Nama file tidak valid.", 400);
   }
-  if (!/^[a-f0-9]{32}$/.test(uploadKey) || !name || name.length > 255 || /[\u0000-\u001f\u007f/\\]/.test(name)) {
-    throw new FileRequestError("Nama atau identitas file tidak valid.", 400);
-  }
-  const rawReplacement = request.headers.get("x-replaces-file");
-  const replaces = rawReplacement === null ? null : Number(rawReplacement);
-  if (replaces !== null && (!Number.isSafeInteger(replaces) || replaces < 1)) {
-    throw new FileRequestError("File yang akan diganti tidak valid.", 400);
-  }
-  const lengthHeader = request.headers.get("content-length");
-  const length = lengthHeader === null ? null : Number(lengthHeader);
-  if (length !== null && length > MAX_JOB_FILE_BYTES) throw new FileRequestError("Ukuran file melebihi 500 MB.", 413);
-  if (!request.body || length === 0) throw new FileRequestError("Pilih file yang berisi data.", 400);
+  const replacement = request.headers.get("x-replaces-file");
+  const length = request.headers.get("content-length");
+  const upload = validateUpload({
+    key: request.headers.get("x-upload-key"),
+    name,
+    replaces: replacement === null ? null : Number(replacement),
+    size: length === null ? null : Number(length),
+  });
+  if (!request.body) throw new FileRequestError("Pilih file yang berisi data.", 400);
 
   const db = await getDatabase();
-  async function existingId(connection: DatabaseQueries) {
-    const existing = await findUpload(connection, jobId, uploadKey);
-    if (!existing) return null;
-    if (existing.uploaderId !== userId || existing.name !== name || (length !== null && existing.size !== length)) {
-      throw new FileRequestError("Identitas unggahan sudah digunakan untuk file lain.", 409);
-    }
-    return existing.id;
-  }
-
-  const directory = jobDirectory(jobId);
-  const alreadySaved = await existingId(db);
-  if (alreadySaved !== null) return alreadySaved;
-  const job = await checkUploadJob(db, jobId, userId);
-  await fileToReplace(db, jobId, replaces, Boolean(job.requiresDesign));
+  const saved = await existingUploadId(db, jobId, userId, upload);
+  if (saved !== null) return saved;
+  await checkUploadJob(db, jobId, userId, upload.replaces);
 
   const storageName = randomBytes(16).toString("hex");
   const destination = storagePath(jobId, storageName);
-  const temporary = `${destination}.part`;
+  const temporary = destination + ".part";
   let moved = false;
-  let result: { id: number; replacedName: string | null };
   try {
-    await mkdir(directory, { recursive: true });
+    await mkdir(jobDirectory(jobId), { recursive: true });
     let bytes = 0;
     const counter = new Transform({
       transform(chunk: Buffer, _encoding, done) {
@@ -121,55 +194,117 @@ export async function storeJobFile(request: Request, jobId: string, userId: numb
     });
     await pipeline(Readable.fromWeb(request.body as NodeReadableStream<Uint8Array>), counter,
       createWriteStream(temporary, { flags: "wx" }), { signal: request.signal });
-    if (!bytes || (length !== null && length !== bytes)) throw new FileRequestError("Ukuran file tidak sesuai. Coba unggah lagi.", 400);
-
-    result = await db.transaction(async (db) => {
-      const saved = await existingId(db);
-      if (saved !== null) return { id: saved, replacedName: null };
-      const current = await checkUploadJob(db, jobId, userId);
-      const replacedName = await fileToReplace(db, jobId, replaces, Boolean(current.requiresDesign));
-      const now = Date.now();
+    if (!bytes || (upload.size !== null && upload.size !== bytes)) {
+      throw new FileRequestError("Ukuran file tidak sesuai. Coba unggah lagi.", 400);
+    }
+    return await registerUpload(jobId, userId, { ...upload, size: bytes }, storageName, () => {
       renameSync(temporary, destination);
       moved = true;
-      const file = await db.run(`INSERT INTO job_files (job_id, original_name, storage_name, size_bytes, uploaded_by, created_at, upload_key)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`, jobId, name, storageName, bytes, userId, now, uploadKey);
-      if (replacedName !== null) await db.run("UPDATE job_files SET replaced_at = ? WHERE id = ?", now, replaces);
-      await db.run("UPDATE jobs SET updated_at = ?, designer_username = COALESCE(?, designer_username) WHERE id = ?",
-        now, current.designerUsername, jobId);
-      return { id: Number(file.lastInsertRowid), replacedName };
     });
   } catch (error) {
-    if (moved) await removeFile(destination);
+    if (moved) await removeLocalFile(destination);
     throw error;
   } finally {
-    if (!moved) await removeFile(temporary);
+    if (!moved) await removeLocalFile(temporary);
+  }
+}
+
+async function readBlobSize(pathname: string, token: string) {
+  try {
+    return (await head(pathname, { token })).size;
+  } catch (error) {
+    if (error instanceof BlobNotFoundError) return null;
+    throw error;
+  }
+}
+
+export async function handleJobFileUpload(request: Request, jobId: string, userId: number): Promise<UploadPreparation> {
+  validateJobId(jobId);
+  if (request.headers.get("content-type")?.split(";")[0] !== "application/json") {
+    return { id: await storeLocalFile(request, jobId, userId) };
   }
 
-  if (result.replacedName && /^[a-f0-9]{32}$/.test(result.replacedName)) {
-    await removeFile(storagePath(jobId, result.replacedName));
+  const body: unknown = await request.json().catch(() => null);
+  if (typeof body !== "object" || body === null || !("action" in body)
+    || (body.action !== "prepare" && body.action !== "complete")) {
+    throw new FileRequestError("Permintaan unggah tidak valid.", 400);
   }
-  return result.id;
+  const upload = validateUpload(body as Record<string, unknown>);
+  if (upload.size === null) throw new FileRequestError("Ukuran file tidak valid.", 400);
+  if (body.action === "prepare" && !blobStorageEnabled()) return { mode: "local" };
+
+  const token = blobToken();
+  const db = await getDatabase();
+  const saved = await existingUploadId(db, jobId, userId, upload);
+  if (saved !== null) return { id: saved };
+  await checkUploadJob(db, jobId, userId, upload.replaces);
+
+  // The same selection can be completed again after a lost response without overwriting a file.
+  const key = createHash("sha256").update(JSON.stringify([jobId, userId, upload])).digest("hex");
+  const storageName = "blob:" + key;
+  const pathname = blobPath(jobId, { storageName, name: upload.name });
+  const blobSize = await readBlobSize(pathname, token);
+  if (blobSize !== null && blobSize !== upload.size) {
+    throw new FileRequestError("Ukuran file tidak sesuai. Pilih file lagi.", 409);
+  }
+  if (body.action === "complete") {
+    if (blobSize === null) throw new FileRequestError("File belum tersimpan. Coba unggah lagi.", 409);
+    return { id: await registerUpload(jobId, userId, { ...upload, size: upload.size }, storageName) };
+  }
+  if (blobSize !== null) return { mode: "blob", uploaded: true };
+
+  const clientToken = await generateClientTokenFromReadWriteToken({
+    token,
+    pathname,
+    allowedContentTypes: [JOB_FILE_CONTENT_TYPE],
+    maximumSizeInBytes: upload.size,
+    validUntil: Date.now() + 60 * 60 * 1000,
+    addRandomSuffix: false,
+    allowOverwrite: false,
+  });
+  return { mode: "blob", uploaded: false, pathname, token: clientToken };
 }
 
 export async function streamJobFile(jobId: string, fileId: number) {
-  const entry = await (await getDatabase()).get(`SELECT original_name AS name, storage_name AS storageName, size_bytes AS size
-    FROM job_files WHERE job_id = ? AND id = ? AND replaced_at IS NULL`, jobId, fileId) as
-    Pick<StoredFile, "name" | "storageName" | "size"> | undefined;
+  const db = await getDatabase();
+  const entry = await db.get<StoredLocation & { size: number }>(
+    "SELECT original_name AS name, storage_name AS storageName, size_bytes AS size FROM job_files WHERE job_id = ? AND id = ? AND replaced_at IS NULL",
+    jobId, fileId,
+  );
   if (!entry) throw new FileRequestError("File tidak ditemukan.", 404);
+
+  if (entry.storageName.startsWith("blob:")) {
+    const pathname = blobPath(jobId, entry);
+    const signedToken = await issueSignedToken({
+      token: blobToken(),
+      pathname,
+      operations: ["get"],
+      validUntil: Date.now() + 5 * 60 * 1000,
+    });
+    const { presignedUrl } = await presignUrl(signedToken, { pathname, access: "private", operation: "get" });
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: presignedUrl,
+        "Cache-Control": "private, no-store",
+        "Referrer-Policy": "no-referrer",
+      },
+    });
+  }
 
   const path = storagePath(jobId, entry.storageName);
   const file = await open(path, "r").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") throw new FileRequestError("File tidak ditemukan di server.", 404);
     throw error;
   });
-  const encoded = encodeURIComponent(entry.name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  const encoded = encodeURIComponent(entry.name).replace(/['()*]/g, (char) => "%" + char.charCodeAt(0).toString(16).toUpperCase());
   const fallback = entry.name.replace(/[^a-zA-Z0-9 _.()-]/g, "_");
   return new Response(Readable.toWeb(file.createReadStream()) as ReadableStream, {
     headers: {
       "Cache-Control": "private, no-store",
-      "Content-Disposition": `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`,
+      "Content-Disposition": 'attachment; filename="' + fallback + '"; filename*=UTF-8' + "''" + encoded,
       "Content-Length": String(entry.size),
-      "Content-Type": "application/octet-stream",
+      "Content-Type": JOB_FILE_CONTENT_TYPE,
       "X-Content-Type-Options": "nosniff",
     },
   });
