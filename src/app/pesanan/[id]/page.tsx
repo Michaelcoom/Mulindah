@@ -62,6 +62,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
               <ul className="divide-y divide-line">
                 {jobs.map((job) => {
                   const price = billing?.prices.get(job.id);
+                  const jobFiles = files?.get(job.id) ?? [];
                   return (
                     <li key={job.id} className="grid gap-3 px-4 py-4 sm:px-5">
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -83,8 +84,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                           <Link className="text-sm font-semibold text-accent hover:underline" href={`/sk/${job.id}/cetak`}>Pratinjau SK</Link>
                         </div>
                       )}
-                      {files && (
-                        <JobFileEditor jobId={job.id} files={files.get(job.id) ?? []} requiresDesign={Boolean(job.requiresDesign)}
+                      {files && (job.productionStatus !== "diambil" || jobFiles.length > 0) && (
+                        <JobFileEditor jobId={job.id} files={jobFiles} requiresDesign={Boolean(job.requiresDesign)}
                           restriction={uploadRestriction({
                             requiresDesign: job.requiresDesign, status: job.productionStatus, paymentStatus: order.paymentStatus,
                           })} />

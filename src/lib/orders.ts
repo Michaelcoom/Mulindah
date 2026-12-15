@@ -3,6 +3,7 @@ import "server-only";
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { insertHistory, recordHistory } from "@/lib/history";
 import { PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
+import { recordPaymentChange } from "@/lib/transaction-recap";
 import type { SessionUser } from "@/lib/auth";
 
 export type ProductType = {
@@ -204,14 +205,16 @@ export async function createInvoice(user: SessionUser, orderId: number, form: Fo
     if (!Number.isSafeInteger(total)) throw new OrderInputError("Total nota terlalu besar. Periksa harga satuan.");
     const payment = readPayment(form, total);
     const now = Date.now();
+    const invoiceId = `NOTA-${formatOrderNumber(orderId)}`;
     await db.run(`INSERT INTO invoices (id, order_id, payment_method, payment_status, total_amount, paid_amount, created_by,
-      created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, `NOTA-${formatOrderNumber(orderId)}`, orderId, payment.method, payment.status, total, payment.paid, user.id, now, now);
+      created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, invoiceId, orderId, payment.method, payment.status, total, payment.paid, user.id, now, now);
 
     await db.batch(items.map((item) => ({
       sql: "INSERT INTO invoice_items (job_id, order_id, unit_price) VALUES (?, ?, ?)",
       args: [item.id, orderId, item.price],
     })));
     await db.run("UPDATE orders SET updated_at = ? WHERE id = ?", now, orderId);
+    await recordPaymentChange(db, { invoiceId, actorId: user.id, amount: payment.paid, method: payment.method, at: now });
     await recordHistory(db, { actorId: user.id, orderId, type: "payment_status", to: payment.status, at: now });
   });
 }
@@ -219,8 +222,9 @@ export async function createInvoice(user: SessionUser, orderId: number, form: Fo
 export async function updatePayment(user: SessionUser, orderId: number, form: FormData) {
   const db = await getDatabase();
   await db.transaction(async (db) => {
-    const current = await db.get(`SELECT payment_status AS paymentStatus, payment_method AS paymentMethod, total_amount AS total,
-        paid_amount AS paid, updated_at AS updatedAt FROM invoices WHERE order_id = ?`, orderId) as Pick<Invoice, "paymentStatus" | "paymentMethod" | "total" | "paid" | "updatedAt"> | undefined;
+    const current = await db.get<Pick<Invoice, "id" | "paymentStatus" | "paymentMethod" | "total" | "paid" | "updatedAt">>(`
+      SELECT id, payment_status AS paymentStatus, payment_method AS paymentMethod, total_amount AS total,
+        paid_amount AS paid, updated_at AS updatedAt FROM invoices WHERE order_id = ?`, orderId);
     if (!current) throw new OrderInputError("Buat nota sebelum memperbarui pembayaran.");
     if (readNonnegativeInteger(form.get("revision")) !== current.updatedAt) {
       throw new OrderInputError("Pembayaran sudah diperbarui. Muat ulang halaman untuk melihat data terkini.");
@@ -232,6 +236,9 @@ export async function updatePayment(user: SessionUser, orderId: number, form: Fo
     await db.run(`UPDATE invoices SET payment_status = ?, payment_method = ?, paid_amount = ?, updated_at = ? WHERE order_id = ?`,
       payment.status, payment.method, payment.paid, now, orderId);
     await db.run("UPDATE orders SET updated_at = ? WHERE id = ?", now, orderId);
+    await recordPaymentChange(db, {
+      invoiceId: current.id, actorId: user.id, amount: payment.paid - current.paid, method: payment.method, at: now,
+    });
     if (payment.status !== current.paymentStatus) {
       await recordHistory(db, { actorId: user.id, orderId, type: "payment_status", from: current.paymentStatus, to: payment.status, at: now });
     }

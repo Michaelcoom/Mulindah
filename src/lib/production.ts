@@ -41,7 +41,8 @@ export async function readActiveFiles(jobIds: string[]) {
   const files = new Map<string, JobFile[]>();
   if (!jobIds.length) return files;
   const rows = await (await getDatabase()).all(`SELECT id, job_id AS jobId, original_name AS name, size_bytes AS size
-    FROM job_files WHERE replaced_at IS NULL AND job_id IN (SELECT value FROM json_each(?)) ORDER BY id`, JSON.stringify(jobIds)) as JobFile[];
+    FROM job_files WHERE replaced_at IS NULL AND pickup_removed_at IS NULL
+    AND job_id IN (SELECT value FROM json_each(?)) ORDER BY id`, JSON.stringify(jobIds)) as JobFile[];
   for (const file of rows) {
     const previous = files.get(file.jobId);
     if (previous) previous.push(file);

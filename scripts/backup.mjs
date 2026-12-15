@@ -7,7 +7,12 @@ const databaseName = "mulindah.sqlite";
 const partialPrefix = ".mulindah-partial-";
 const maxAttempts = 3;
 
-class FileReplaced extends Error {}
+class FileRemoved extends Error {}
+
+function activeFiles(db) {
+  const version = db.pragma("user_version", { simple: true });
+  return version >= 4 ? "replaced_at IS NULL AND pickup_removed_at IS NULL" : "replaced_at IS NULL";
+}
 
 function snapshotFiles(path) {
   const db = new Database(path, { fileMustExist: true });
@@ -16,7 +21,7 @@ function snapshotFiles(path) {
     if (db.pragma("quick_check", { simple: true }) !== "ok" || db.pragma("foreign_key_check").length) {
       throw new Error("The backup database did not pass SQLite integrity checks.");
     }
-    return db.prepare("SELECT id, job_id, storage_name, size_bytes FROM job_files WHERE replaced_at IS NULL ORDER BY id").all();
+    return db.prepare(`SELECT id, job_id, storage_name, size_bytes FROM job_files WHERE ${activeFiles(db)} ORDER BY id`).all();
   } finally {
     db.close();
   }
@@ -24,7 +29,6 @@ function snapshotFiles(path) {
 
 async function copyUploads(source, uploads, copyRoot, files) {
   await mkdir(copyRoot, { recursive: true });
-  const stillActive = source.prepare("SELECT 1 FROM job_files WHERE id = ? AND replaced_at IS NULL");
   for (const file of files) {
     if (!/^SK-[A-Z0-9-]+$/.test(file.job_id) || !/^[a-f0-9]{32}$/.test(file.storage_name)) {
       throw new Error(`Invalid upload path for file record ${file.id}.`);
@@ -40,7 +44,7 @@ async function copyUploads(source, uploads, copyRoot, files) {
       if ((await lstat(target)).size !== file.size_bytes) throw new Error(`Copied upload ${file.id} has an unexpected size.`);
     } catch (error) {
       if (error.code === "ENOENT") {
-        if (!stillActive.get(file.id)) throw new FileReplaced();
+        if (!source.prepare(`SELECT 1 FROM job_files WHERE id = ? AND ${activeFiles(source)}`).get(file.id)) throw new FileRemoved();
         throw new Error(`Upload ${file.id} for ${file.job_id} is missing from the server.`);
       }
       throw error;
@@ -73,8 +77,8 @@ async function backup(destination) {
         console.log(`Backup complete (${files.length} active files): ${result}`);
         return;
       } catch (error) {
-        if (!(error instanceof FileReplaced)) throw error;
-        if (attempt === maxAttempts) throw new Error("Files were replaced during each backup attempt. Run again after the current uploads finish.");
+        if (!(error instanceof FileRemoved)) throw error;
+        if (attempt === maxAttempts) throw new Error("Files were removed during each backup attempt. Run again after file changes finish.");
       } finally {
         if (!published && dirname(staging) === root && basename(staging).startsWith(partialPrefix)) {
           await rm(staging, { recursive: true, force: true });

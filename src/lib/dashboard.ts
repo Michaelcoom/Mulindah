@@ -47,7 +47,7 @@ const METRICS = {
   noFile: {
     label: "File belum ada", unit: "SK",
     sql: `SELECT COUNT(*) FROM jobs j WHERE j.production_status = 'cetak' AND NOT EXISTS (
-      SELECT 1 FROM job_files f WHERE f.job_id = j.id AND f.replaced_at IS NULL
+      SELECT 1 FROM job_files f WHERE f.job_id = j.id AND f.replaced_at IS NULL AND f.pickup_removed_at IS NULL
     )`,
   },
   finished: {

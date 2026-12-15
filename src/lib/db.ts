@@ -71,7 +71,9 @@ type DatabaseTransaction = DatabaseQueries & { batch: (statements: SqlStatement[
 type ShopDatabase = DatabaseQueries & { transaction: RunInTransaction; close: () => void };
 
 const runtime = globalThis as typeof globalThis & { mulindahDatabase?: Promise<ShopDatabase> };
-const migrations = ["001-initial.sql", "002-order-entry.sql", "003-production.sql"];
+const migrations = [
+  "001-initial.sql", "002-order-entry.sql", "003-production.sql", "004-pickup-file-cleanup.sql", "005-transaction-recap.sql",
+];
 
 function openLocalDatabase(): ShopDatabase {
   const dataDirectory = resolve(/* turbopackIgnore: true */ process.env.SHOP_DATA_DIR || "data");

@@ -16,7 +16,7 @@ export default async function ScanPage() {
         <p className="mt-2 text-muted">
           {user.role === "cetak"
             ? "Pindai surat kerja saat pekerjaan selesai dicetak."
-            : "Pindai surat kerja saat pelanggan mengambil pesanan."}
+            : "Pindai SK saat pelanggan mengambil pesanan. File unggahan dihapus setelah pengambilan."}
         </p>
         <ScanPanel canOverride={user.role === "admin"} />
       </main>

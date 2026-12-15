@@ -25,7 +25,8 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
     <>
       <Link href={`/pesanan/${id}`} className="action-secondary mb-4">Detail pesanan</Link>
       <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Koreksi pesanan</h1>
-      <p className="mt-2 mb-5 text-muted wrap-anywhere">{order.customerName}</p>
+      <p className="mt-2 text-muted wrap-anywhere">{order.customerName}</p>
+      <p className="mb-5 mt-1 text-sm text-muted">Menandai SK sebagai Diambil akan menghapus file unggahan.</p>
       <AdminForm action={saveCorrection.bind(null, id)} submit="Simpan koreksi">
         <input type="hidden" name="revision" value={order.updatedAt} />
         <section aria-label="Pelanggan" className="panel grid gap-3 p-4 sm:grid-cols-2 sm:p-5">

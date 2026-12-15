@@ -6,6 +6,8 @@ import { recordHistory } from "@/lib/history";
 import { isApproved, PAYMENT_METHOD, PRODUCTION_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { OrderInputError, readInvoice, readNonnegativeInteger, readOrder, readProductTypes, type Job, type ProductType } from "@/lib/orders";
 import { isUsername } from "@/lib/password";
+import { deletePickupFiles, queuePickupFileDeletion } from "@/lib/production-files";
+import { recordPaymentChange } from "@/lib/transaction-recap";
 
 type FieldValues = Record<string, string | number | null>;
 type HistoryContext = { actorId: number; orderId: number; jobId?: string; reason?: string; at: number };
@@ -76,7 +78,7 @@ function readCorrectedPayment(form: FormData, total: number, previous: PaymentSt
 
 export async function correctOrder(actorId: number, orderId: number, form: FormData) {
   const db = await getDatabase();
-  return db.transaction(async (db) => {
+  const { changed, pickedUpJobs } = await db.transaction(async (db) => {
     const result = await readOrder(orderId, db);
     if (!result) throw new OrderInputError("Pesanan tidak ditemukan.");
     const { order, jobs } = result;
@@ -137,6 +139,7 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
           Math.max(at, job.updatedAt + 1), job.id);
         changed = true;
       }
+      if (statusChanged && status === "diambil") await queuePickupFileDeletion(db, job.id, at);
       if (price !== null && price !== oldPrice) await db.run(upsertPrice, job.id, orderId, price);
     }
 
@@ -150,6 +153,9 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
       if (statusChanged || detailChanged) {
         await db.run("UPDATE invoices SET total_amount = ?, paid_amount = ?, payment_method = ?, payment_status = ?, updated_at = ? WHERE order_id = ?",
           payment.total, payment.paid, payment.method, payment.status, at, orderId);
+        await recordPaymentChange(db, {
+          invoiceId: invoice.id, actorId, amount: payment.paid - invoice.paid, method: payment.method, at, adjustment: true,
+        });
         changed = true;
       }
     }
@@ -157,6 +163,7 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
     if (changed) {
       await db.run("UPDATE orders SET customer_name = ?, phone_number = ?, updated_at = ? WHERE id = ?", customerName, phoneNumber, at, orderId);
     }
-    return changed;
+    return { changed, pickedUpJobs: lines.filter(({ status }) => status === "diambil").map(({ job }) => job.id) };
   });
+  return { changed, filesRemoved: await deletePickupFiles(pickedUpJobs) };
 }

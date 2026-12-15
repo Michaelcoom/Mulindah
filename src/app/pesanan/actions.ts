@@ -85,6 +85,7 @@ export async function saveInvoice(orderId: number, _state: OrderFormState, form:
     throw error;
   }
   refreshOrders(orderId);
+  revalidatePath("/rekap");
   redirect(`/pesanan/${orderId}`);
 }
 
@@ -98,6 +99,7 @@ export async function savePayment(orderId: number, _state: OrderFormState, form:
     throw error;
   }
   refreshOrders(orderId);
+  revalidatePath("/rekap");
   if (user.role === "kasir") redirect("/dashboard/kasir");
   return { error: null };
 }

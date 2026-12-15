@@ -76,27 +76,32 @@ function validateUpload({ key, name, replaces, size }: Record<string, unknown>):
 }
 
 async function existingUploadId(db: DatabaseQueries, jobId: string, userId: number, { key, name, size }: Upload) {
-  const existing = await db.get<{ id: number; uploaderId: number; name: string; size: number }>(
-    "SELECT id, uploaded_by AS uploaderId, original_name AS name, size_bytes AS size FROM job_files WHERE job_id = ? AND upload_key = ?",
+  const existing = await db.get<{ id: number; uploaderId: number; name: string; size: number; pickupRemovedAt: number | null }>(
+    `SELECT id, uploaded_by AS uploaderId, original_name AS name, size_bytes AS size, pickup_removed_at AS pickupRemovedAt
+    FROM job_files WHERE job_id = ? AND upload_key = ?`,
     jobId, key,
   );
   if (!existing) return null;
   if (existing.uploaderId !== userId || existing.name !== name || (size !== null && existing.size !== size)) {
     throw new FileRequestError("Identitas unggahan sudah digunakan untuk file lain.", 409);
   }
+  if (existing.pickupRemovedAt !== null) throw new FileRequestError("File dihapus saat pengambilan. Pilih file lagi.", 409);
   return existing.id;
 }
 
 async function fileToReplace(db: DatabaseQueries, jobId: string, replaces: number | null, requiresDesign: boolean) {
   if (replaces !== null) {
     const file = await db.get<StoredLocation>(
-      "SELECT storage_name AS storageName, original_name AS name FROM job_files WHERE id = ? AND job_id = ? AND replaced_at IS NULL",
+      `SELECT storage_name AS storageName, original_name AS name FROM job_files
+      WHERE id = ? AND job_id = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL`,
       replaces, jobId,
     );
     if (!file) throw new FileRequestError("File sudah berubah. Muat ulang halaman untuk memilih file terbaru.", 409);
     return file;
   }
-  if (requiresDesign && await db.value("SELECT 1 FROM job_files WHERE job_id = ? AND replaced_at IS NULL", jobId)) {
+  if (requiresDesign && await db.value(
+    "SELECT 1 FROM job_files WHERE job_id = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL", jobId,
+  )) {
     throw new FileRequestError("File desain sudah ada. Pilih Ganti file untuk memperbaruinya.", 409);
   }
   return null;
@@ -119,6 +124,51 @@ function removeLocalFile(path: string) {
   });
 }
 
+async function deleteStoredFile(jobId: string, file: StoredLocation) {
+  if (file.storageName.startsWith("blob:")) {
+    try {
+      await del(blobPath(jobId, file), { token: blobToken(), abortSignal: AbortSignal.timeout(10_000) });
+    } catch (error) {
+      if (!(error instanceof BlobNotFoundError)) throw error;
+    }
+  } else {
+    await rm(storagePath(jobId, file.storageName), { force: true });
+  }
+}
+
+export async function queuePickupFileDeletion(db: DatabaseQueries, jobId: string, at: number) {
+  await db.run(`UPDATE job_files SET pickup_removed_at = ?
+    WHERE job_id = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL`, at, jobId);
+}
+
+export async function deletePickupFiles(jobIds: string[]) {
+  if (!jobIds.length) return true;
+  try {
+    const db = await getDatabase();
+    const pending = await db.all<StoredLocation & { id: number; jobId: string }>(`
+      SELECT id, job_id AS jobId, storage_name AS storageName, original_name AS name FROM job_files
+      WHERE job_id IN (SELECT value FROM json_each(?)) AND pickup_removed_at IS NOT NULL AND deleted_at IS NULL`,
+    JSON.stringify(jobIds));
+    const results = await Promise.allSettled(pending.map(async (file) => {
+      await deleteStoredFile(file.jobId, file);
+      return file.id;
+    }));
+    const deleted = results.flatMap((result) => {
+      if (result.status === "fulfilled") return [result.value];
+      console.error("Could not delete a picked-up job's upload:", result.reason);
+      return [];
+    });
+    if (deleted.length) {
+      await db.run(`UPDATE job_files SET deleted_at = ?
+        WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`, Date.now(), JSON.stringify(deleted));
+    }
+    return deleted.length === pending.length;
+  } catch (error) {
+    console.error("Could not process pickup file deletions:", error);
+    return false;
+  }
+}
+
 async function registerUpload(jobId: string, userId: number, upload: SizedUpload, storageName: string, installFile?: () => void) {
   const db = await getDatabase();
   const result = await db.transaction(async (tx) => {
@@ -138,13 +188,8 @@ async function registerUpload(jobId: string, userId: number, upload: SizedUpload
   });
 
   if (result.replaced) {
-    const { replaced } = result;
     try {
-      if (replaced.storageName.startsWith("blob:")) {
-        await del(blobPath(jobId, replaced), { token: blobToken() });
-      } else {
-        await removeLocalFile(storagePath(jobId, replaced.storageName));
-      }
+      await deleteStoredFile(jobId, result.replaced);
     } catch (error) {
       console.error("Could not remove a replaced upload:", error);
     }
@@ -268,7 +313,8 @@ export async function handleJobFileUpload(request: Request, jobId: string, userI
 export async function streamJobFile(jobId: string, fileId: number) {
   const db = await getDatabase();
   const entry = await db.get<StoredLocation & { size: number }>(
-    "SELECT original_name AS name, storage_name AS storageName, size_bytes AS size FROM job_files WHERE job_id = ? AND id = ? AND replaced_at IS NULL",
+    `SELECT original_name AS name, storage_name AS storageName, size_bytes AS size FROM job_files
+    WHERE job_id = ? AND id = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL`,
     jobId, fileId,
   );
   if (!entry) throw new FileRequestError("File tidak ditemukan.", 404);

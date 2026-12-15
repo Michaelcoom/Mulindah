@@ -4,7 +4,7 @@ import { Brand } from "@/components/brand";
 import type { SessionUser } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/roles";
 
-export function WorkspaceHeader({ user, page = "dashboard" }: { user: SessionUser; page?: "dashboard" | "orders" | "scan" | "admin" }) {
+export function WorkspaceHeader({ user, page = "dashboard" }: { user: SessionUser; page?: "dashboard" | "orders" | "scan" | "recap" | "admin" }) {
   const linkClass = "rounded-lg px-3 py-2 text-sm font-semibold text-muted hover:text-accent aria-[current=page]:bg-surface aria-[current=page]:text-accent";
 
   return (
@@ -18,6 +18,9 @@ export function WorkspaceHeader({ user, page = "dashboard" }: { user: SessionUse
           )}
           {user.role !== "designer" && (
             <Link href="/scan" aria-current={page === "scan" ? "page" : undefined} className={linkClass}>Scan</Link>
+          )}
+          {(user.role === "kasir" || user.role === "admin") && (
+            <Link href="/rekap" aria-current={page === "recap" ? "page" : undefined} className={linkClass}>Rekap transaksi</Link>
           )}
           {user.role === "admin" && (
             <Link href="/admin" aria-current={page === "admin" ? "page" : undefined} className={linkClass}>Admin</Link>
