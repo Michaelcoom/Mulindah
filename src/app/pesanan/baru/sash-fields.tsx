@@ -7,8 +7,8 @@ import { SashPreview, type SashPreviewContent } from "@/components/sash-preview"
 
 export type SashImages = Partial<Record<SashSlot, SelectedFile>>;
 
-export function SashFields({ text, images, onText, onImage }: {
-  text: Partial<Record<SashSlot, string>>; images: SashImages;
+export function SashFields({ text, images, showPreview, onText, onImage }: {
+  text: Partial<Record<SashSlot, string>>; images: SashImages; showPreview: boolean;
   onText: (slot: SashSlot, value: string) => void; onImage: (slot: SashSlot, file: SelectedFile | undefined) => void;
 }) {
   const [urls, setUrls] = useState<Partial<Record<SashSlot, string>>>({});
@@ -16,24 +16,27 @@ export function SashFields({ text, images, onText, onImage }: {
   const [selected, setSelected] = useState<SashSlot>("A");
   const inputs = useRef<Partial<Record<SashSlot, HTMLInputElement>>>({});
   useEffect(() => {
+    if (!showPreview) return;
     const current = Object.fromEntries(SASH_SLOTS.flatMap((slot) => {
       const photo = images[slot];
       return photo ? [[slot, URL.createObjectURL(photo.file)]] : [];
     }));
     setUrls(current);
     return () => Object.values(current).forEach(URL.revokeObjectURL);
-  }, [images]);
+  }, [images, showPreview]);
   const content: SashPreviewContent = Object.fromEntries(SASH_SLOTS.map((slot) => [slot, { text: text[slot], image: urls[slot] }]));
 
   return (
     <section className="mt-4 grid gap-4 border-t border-line pt-4" aria-label="Desain selempang">
       <h4 className="font-bold">Desain selempang</h4>
-      <div className="grid min-w-0 items-center gap-4 sm:grid-cols-[minmax(12rem,0.7fr)_minmax(0,1fr)] sm:gap-6">
-        <div className="rounded-lg border border-line bg-canvas p-3">
-          <div className="mx-auto max-w-48 sm:max-w-64">
-            <SashPreview content={content} placeholders selected={selected} onSelect={(slot) => inputs.current[slot]?.focus()} />
+      <div className={showPreview ? "grid min-w-0 items-center gap-4 sm:grid-cols-[minmax(12rem,0.7fr)_minmax(0,1fr)] sm:gap-6" : "min-w-0"}>
+        {showPreview && (
+          <div className="rounded-lg border border-line bg-canvas p-3">
+            <div className="mx-auto max-w-48 sm:max-w-64">
+              <SashPreview content={content} placeholders selected={selected} onSelect={(slot) => inputs.current[slot]?.focus()} />
+            </div>
           </div>
-        </div>
+        )}
         <div className="grid min-w-0 gap-3">
           {SASH_SLOTS.map((slot) => (
             <fieldset key={slot} aria-label={`Posisi ${slot}`} onFocus={() => setSelected(slot)}

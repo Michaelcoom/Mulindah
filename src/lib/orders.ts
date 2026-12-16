@@ -5,7 +5,7 @@ import { insertHistory } from "@/lib/history";
 import { cashStatus, PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { paymentChanges } from "@/lib/transaction-recap";
 import type { SessionUser } from "@/lib/auth";
-import { catalogProduct, choiceOptions, fieldVisible, goesToPrint, PHOTO_KEY, PRINT_POSITIONS, SASH_KEY, SASH_SLOTS,
+import { catalogProduct, choiceOptions, fieldVisible, goesToPrint, normalizeSashModel, PHOTO_KEY, PRINT_POSITIONS, SASH_KEY, SASH_SLOTS,
   type CatalogValues, type JobSpecifications, type PrintSize } from "@/lib/catalog";
 
 export type ProductType = {
@@ -132,8 +132,24 @@ export async function readOrder(id: number, transaction?: DatabaseQueries): Prom
   const { customerName, phoneNumber, createdAt, orderUpdatedAt, createdBy, invoiceId, paymentStatus } = rows[0];
   const order = { id, customerName, phoneNumber, createdAt, updatedAt: orderUpdatedAt, createdBy, invoiceId, paymentStatus };
   const jobs = rows.flatMap(({ customerName, phoneNumber, createdAt, orderUpdatedAt, createdBy, invoiceId, paymentStatus, ...job }) =>
-    job.id === null ? [] : [{ ...job, specifications: JSON.parse(job.specifications) as JobSpecifications }]);
+    job.id === null ? [] : [{ ...job, specifications: readStoredJobSpecifications(job.catalogKey, job.specifications) }]);
   return { order, jobs };
+}
+
+function readStoredJobSpecifications(catalogKey: string | null, raw: string): JobSpecifications {
+  const specifications = JSON.parse(raw) as JobSpecifications;
+  const model = specifications.values?.model;
+  if (catalogKey !== SASH_KEY || typeof model !== "string") return specifications;
+  const currentModel = normalizeSashModel(model);
+  if (currentModel === model) return specifications;
+
+  return {
+    ...specifications,
+    values: { ...specifications.values, model: currentModel },
+    details: specifications.details?.map((detail) => (
+      detail.label === "Model selempang" && detail.value === model ? { ...detail, value: currentModel } : detail
+    )),
+  };
 }
 
 export function canSelectProduct(user: SessionUser, product: ProductType) {
@@ -168,7 +184,9 @@ export function readJobSpecifications(catalogKey: string | null, raw: unknown): 
     if (field.kind === "choice") {
       const options = choiceOptions(field, values);
       if (options.length === 0) continue;
-      const selected = readSpecText(entry, field.label) || (options.length === 1 ? options[0] : "");
+      const text = readSpecText(entry, field.label);
+      const selection = catalogKey === SASH_KEY && field.key === "model" ? normalizeSashModel(text) : text;
+      const selected = selection || (options.length === 1 ? options[0] : "");
       if (!options.includes(selected)) throw new OrderInputError(`Pilih ${field.label.toLowerCase()} yang tersedia.`);
       value = selected;
     } else if (field.kind === "check") {

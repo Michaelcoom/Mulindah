@@ -47,7 +47,15 @@ const sticker = [choice("tipe", "Tipe stiker", "Nomor 1", "Nomor 2"), choice("la
 const hvs = [sides, ink, paperSize, finishing];
 const front = "Selempang Depan";
 const satin = "Selempang Samping Satin";
-const velvet = "Selempang Satin Bludru";
+const velvet = "Selempang Samping Bludru";
+
+export function normalizeSashModel(model: string) {
+  return model === "Selempang Satin Bludru" ? velvet : model;
+}
+
+export function isSideSashModel(model: string | boolean | undefined) {
+  return model === satin || model === velvet;
+}
 
 const catalog: Record<string, CatalogProduct> = {
   foto: { group: "Foto", dimensions: "standard" },

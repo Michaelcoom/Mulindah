@@ -12,7 +12,7 @@ import { JobFileEditor } from "./job-file-editor";
 import { JobFileLink } from "@/components/job-file-links";
 import { SashPreview } from "@/components/sash-preview";
 import { jobSpecificationRows } from "@/lib/job-specification-rows";
-import { PHOTO_KEY, SASH_KEY, SASH_SLOTS } from "@/lib/catalog";
+import { isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS } from "@/lib/catalog";
 import { canCreateOrders } from "@/lib/roles";
 
 export const metadata: Metadata = { title: "Detail pesanan" };
@@ -71,11 +71,12 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                   const jobFiles = activeFiles.filter((file) => file.sashSlot === null);
                   const sashFiles = activeFiles.filter((file) => file.sashSlot !== null);
                   const sash = job.specifications.sash ?? {};
-                  const hasSashPreview = job.catalogKey === SASH_KEY && (sashFiles.length > 0 || Object.values(sash).some(Boolean));
-                  const sashContent = Object.fromEntries(SASH_SLOTS.map((slot) => {
+                  const hasSashPreview = job.catalogKey === SASH_KEY && !isSideSashModel(job.specifications.values?.model) &&
+                    (sashFiles.length > 0 || Object.values(sash).some(Boolean));
+                  const sashContent = hasSashPreview ? Object.fromEntries(SASH_SLOTS.map((slot) => {
                     const file = sashFiles.find((image) => image.sashSlot === slot);
                     return [slot, { text: sash[slot], image: file ? `/api/sk/${job.id}/files/${file.id}?preview=1` : undefined }];
-                  }));
+                  })) : null;
                   return (
                     <li key={job.id} className="grid gap-3 px-4 py-4 sm:px-5">
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -95,7 +96,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                           </div>
                         ))}
                       </dl>
-                      {hasSashPreview && <SashPreview content={sashContent} />}
+                      {sashContent && <SashPreview content={sashContent} />}
                       {sashFiles.length > 0 && (
                         <ul aria-label="Gambar selempang" className="grid gap-1 text-sm">
                           {sashFiles.map((file) => <li key={file.id}><JobFileLink file={file} /></li>)}

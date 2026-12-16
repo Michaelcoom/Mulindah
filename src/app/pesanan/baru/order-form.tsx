@@ -7,7 +7,7 @@ import { saveOrder, type OrderFormState } from "@/app/pesanan/actions";
 import { FileUploadProgress } from "@/components/upload-progress";
 import { blankPrintSizes, CatalogFields, SablonSizes, SizeFields } from "@/components/catalog-fields";
 import { SearchPicker } from "@/components/search-picker";
-import { catalogProduct, goesToPrint, PHOTO_KEY, SASH_KEY, SASH_SLOTS, type CatalogValues, type PrintSize, type SashSlot } from "@/lib/catalog";
+import { catalogProduct, goesToPrint, isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS, type CatalogValues, type PrintSize, type SashSlot } from "@/lib/catalog";
 import { selectUploadFiles, uploadJobs, validateUploadFiles, type SelectedFile, type UploadProgress } from "@/lib/job-upload";
 import type { ProductType } from "@/lib/orders";
 import { SashFields, type SashImages } from "./sash-fields";
@@ -160,7 +160,7 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
                   onChange={(photos) => updateItem(item.key, { photos })} />
               )}
               {product?.catalogKey === SASH_KEY && (
-                <SashFields text={item.specifications.sash} images={item.sashImages}
+                <SashFields text={item.specifications.sash} images={item.sashImages} showPreview={!isSideSashModel(item.specifications.values.model)}
                   onText={(slot, value) => updateItem(item.key, { specifications: { ...item.specifications, sash: { ...item.specifications.sash, [slot]: value } } })}
                   onImage={(slot, file) => updateItem(item.key, { sashImages: { ...item.sashImages, [slot]: file } })} />
               )}
