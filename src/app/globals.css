@@ -86,6 +86,29 @@ body {
     #fffaf0;
 }
 
+.click-row {
+  position: relative;
+  isolation: isolate;
+}
+
+.click-row:hover,
+.click-row:focus-within {
+  background-color: var(--color-surface);
+}
+
+.row-target::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  cursor: pointer;
+}
+
+.click-row :is(a, button):not(.row-target) {
+  position: relative;
+  z-index: 2;
+}
+
 .queue-table {
   border-collapse: collapse;
   width: 100%;

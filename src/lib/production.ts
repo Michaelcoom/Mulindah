@@ -2,11 +2,14 @@ import "server-only";
 
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { isApproved, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
+import { PHOTO_KEY, type SashSlot } from "@/lib/catalog";
 
 export type ProductionJob = {
   id: string;
   orderId: number;
   customerName: string;
+  createdBy: number;
+  catalogKey: string | null;
   requiresDesign: 0 | 1;
   status: ProductionStatus;
   paymentStatus: PaymentStatus | null;
@@ -18,14 +21,21 @@ export type JobFile = {
   jobId: string;
   name: string;
   size: number;
+  sashSlot: SashSlot | null;
 };
 
 export async function readProductionJob(db: DatabaseQueries, jobId: string) {
   return await db.get(`SELECT j.id, j.order_id AS orderId, o.customer_name AS customerName, j.production_status AS status, j.printed_by AS printedBy,
-    p.requires_design AS requiresDesign, i.payment_status AS paymentStatus
+    CASE WHEN j.direct_to_print = 1 THEN 0 ELSE p.requires_design END AS requiresDesign,
+    o.created_by AS createdBy, p.catalog_key AS catalogKey, i.effective_status AS paymentStatus
     FROM jobs j JOIN product_types p ON p.id = j.product_type_id
     JOIN orders o ON o.id = j.order_id
-    LEFT JOIN invoices i ON i.order_id = j.order_id WHERE j.id = ?`, jobId) as ProductionJob | undefined;
+    LEFT JOIN invoice_status i ON i.order_id = j.order_id WHERE j.id = ?`, jobId) as ProductionJob | undefined;
+}
+
+export async function ownsPhotoJob(db: DatabaseQueries, jobId: string, userId: number) {
+  const result = await readProductionJob(db, jobId);
+  return result?.catalogKey === PHOTO_KEY && result.createdBy === userId;
 }
 
 export function uploadRestriction(job: Pick<ProductionJob, "requiresDesign" | "status" | "paymentStatus">) {
@@ -33,14 +43,14 @@ export function uploadRestriction(job: Pick<ProductionJob, "requiresDesign" | "s
     return job.status === "diambil" ? "Pesanan sudah diambil." : null;
   }
   if (job.status !== "desain") return "Pekerjaan ini sudah keluar dari antrean desain.";
-  if (!isApproved(job.paymentStatus)) return "Kasir perlu mencatat DP atau pembayaran penuh terlebih dahulu.";
+  if (!isApproved(job.paymentStatus)) return "Kasir perlu mencatat DP, Lunas, atau Bon Spesial terlebih dahulu.";
   return null;
 }
 
 export async function readActiveFiles(jobIds: string[]) {
   const files = new Map<string, JobFile[]>();
   if (!jobIds.length) return files;
-  const rows = await (await getDatabase()).all(`SELECT id, job_id AS jobId, original_name AS name, size_bytes AS size
+  const rows = await (await getDatabase()).all(`SELECT id, job_id AS jobId, original_name AS name, size_bytes AS size, sash_slot AS sashSlot
     FROM job_files WHERE replaced_at IS NULL AND pickup_removed_at IS NULL
     AND job_id IN (SELECT value FROM json_each(?)) ORDER BY id`, JSON.stringify(jobIds)) as JobFile[];
   for (const file of rows) {

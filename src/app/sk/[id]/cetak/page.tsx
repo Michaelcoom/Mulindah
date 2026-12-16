@@ -4,8 +4,10 @@ import { Receipt, ReceiptRow } from "@/components/receipt";
 import { ReceiptQr } from "@/components/receipt-qr";
 import { requireRole } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
-import { formatSize, PRODUCTION_STATUS } from "@/lib/order-values";
+import { PRODUCTION_STATUS } from "@/lib/order-values";
 import { readOrder } from "@/lib/orders";
+import { PHOTO_KEY } from "@/lib/catalog";
+import { jobSpecificationRows } from "@/lib/job-specification-rows";
 
 export const metadata: Metadata = { title: "Cetak SK" };
 
@@ -41,12 +43,12 @@ export default async function PrintJobPage({ params, searchParams }: {
       </dl>
       <dl className="receipt-section">
         <ReceiptRow label="Jenis"><strong>{job.product}{job.option && ` · ${job.option}`}</strong></ReceiptRow>
-        <ReceiptRow label="Ukuran">{formatSize(job.width, job.height, job.unit)}</ReceiptRow>
         <ReceiptRow label="Jumlah">{job.quantity}</ReceiptRow>
+        {jobSpecificationRows(job).map(({ label, value }, index) => <ReceiptRow key={`${label}-${index}`} label={label}>{value}</ReceiptRow>)}
         <ReceiptRow label="Produksi">{PRODUCTION_STATUS[job.productionStatus]}</ReceiptRow>
       </dl>
       <dl className="receipt-section">
-        <ReceiptRow label="Designer">{job.designerUsername}</ReceiptRow>
+        <ReceiptRow label={job.catalogKey === PHOTO_KEY ? "Fotografer" : "Designer"}>{job.designerUsername}</ReceiptRow>
         <ReceiptRow label="Dicetak oleh">{operatorPrint?.name ?? job.printedBy ?? "—"}</ReceiptRow>
       </dl>
       <div className="receipt-section receipt-qr-list">

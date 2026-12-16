@@ -12,9 +12,10 @@ import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { readProductionJob, uploadRestriction } from "@/lib/production";
 import { JOB_FILE_CONTENT_TYPE, MAX_JOB_FILE_BYTES } from "@/lib/upload-limit";
+import { isSashImageType, isSashSlot, PHOTO_KEY, SASH_KEY, type SashImageType, type SashSlot } from "@/lib/catalog";
 
 type StoredLocation = { storageName: string; name: string };
-type Upload = { key: string; name: string; replaces: number | null; size: number | null };
+type Upload = { key: string; name: string; replaces: number | null; size: number | null; slot?: SashSlot; mediaType?: SashImageType };
 type SizedUpload = Upload & { size: number };
 export type UploadPreparation = { mode: "local" } | { id: number } |
   { mode: "blob"; uploaded: true } | { mode: "blob"; uploaded: false; pathname: string; token: string };
@@ -57,7 +58,7 @@ function blobPath(jobId: string, { storageName, name }: StoredLocation) {
   return "mulindah/" + jobId + "/" + key + "/" + (/^\.+$/.test(filename) ? "file" : filename);
 }
 
-function validateUpload({ key, name, replaces, size }: Record<string, unknown>): Upload {
+function validateUpload({ key, name, replaces, size, slot, mediaType }: Record<string, unknown>): Upload {
   const filename = typeof name === "string" ? name.trim() : "";
   if (typeof key !== "string" || !/^[a-f0-9]{32}$/.test(key) || !filename || filename.length > 255
     || /[\u0000-\u001f\u007f/\\]/.test(filename)) {
@@ -72,17 +73,21 @@ function validateUpload({ key, name, replaces, size }: Record<string, unknown>):
     }
     if (size > MAX_JOB_FILE_BYTES) throw new FileRequestError("Ukuran file melebihi 500 MB.", 413);
   }
-  return { key, name: filename, replaces, size };
+  if (slot == null && mediaType == null) return { key, name: filename, replaces, size };
+  if (!isSashSlot(slot) || !isSashImageType(mediaType) || replaces !== null) {
+    throw new FileRequestError("Pilih posisi selempang dan gambar PNG, JPEG, atau WebP.", 400);
+  }
+  return { key, name: filename, replaces, size, slot, mediaType };
 }
 
-async function existingUploadId(db: DatabaseQueries, jobId: string, userId: number, { key, name, size }: Upload) {
-  const existing = await db.get<{ id: number; uploaderId: number; name: string; size: number; pickupRemovedAt: number | null }>(
-    `SELECT id, uploaded_by AS uploaderId, original_name AS name, size_bytes AS size, pickup_removed_at AS pickupRemovedAt
+async function existingUploadId(db: DatabaseQueries, jobId: string, userId: number, { key, name, size, slot }: Upload) {
+  const existing = await db.get<{ id: number; uploaderId: number; name: string; size: number; pickupRemovedAt: number | null; slot: SashSlot | null }>(
+    `SELECT id, uploaded_by AS uploaderId, original_name AS name, size_bytes AS size, pickup_removed_at AS pickupRemovedAt, sash_slot AS slot
     FROM job_files WHERE job_id = ? AND upload_key = ?`,
     jobId, key,
   );
   if (!existing) return null;
-  if (existing.uploaderId !== userId || existing.name !== name || (size !== null && existing.size !== size)) {
+  if (existing.uploaderId !== userId || existing.name !== name || existing.slot !== (slot ?? null) || (size !== null && existing.size !== size)) {
     throw new FileRequestError("Identitas unggahan sudah digunakan untuk file lain.", 409);
   }
   if (existing.pickupRemovedAt !== null) throw new FileRequestError("File dihapus saat pengambilan. Pilih file lagi.", 409);
@@ -91,27 +96,41 @@ async function existingUploadId(db: DatabaseQueries, jobId: string, userId: numb
 
 async function fileToReplace(db: DatabaseQueries, jobId: string, replaces: number | null, requiresDesign: boolean) {
   if (replaces !== null) {
-    const file = await db.get<StoredLocation>(
-      `SELECT storage_name AS storageName, original_name AS name FROM job_files
-      WHERE id = ? AND job_id = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL`,
+    const file = await db.get<StoredLocation & { id: number }>(
+      `SELECT id, storage_name AS storageName, original_name AS name FROM job_files
+      WHERE id = ? AND job_id = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL AND sash_slot IS NULL`,
       replaces, jobId,
     );
     if (!file) throw new FileRequestError("File sudah berubah. Muat ulang halaman untuk memilih file terbaru.", 409);
     return file;
   }
   if (requiresDesign && await db.value(
-    "SELECT 1 FROM job_files WHERE job_id = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL", jobId,
+    "SELECT 1 FROM job_files WHERE job_id = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL AND sash_slot IS NULL", jobId,
   )) {
     throw new FileRequestError("File desain sudah ada. Pilih Ganti file untuk memperbaruinya.", 409);
   }
   return null;
 }
 
-async function checkUploadJob(db: DatabaseQueries, jobId: string, userId: number, replaces: number | null) {
-  const user = await db.get<{ role: string; username: string }>("SELECT role, username FROM users WHERE id = ? AND active = 1", userId);
-  if (user?.role !== "designer" && user?.role !== "admin") throw new FileRequestError("Anda tidak memiliki akses untuk mengunggah file.", 403);
+async function checkUploadJob(db: DatabaseQueries, jobId: string, userId: number, { replaces, slot }: Upload) {
+  const user = await db.get<{ role: string; username: string }>(
+    "SELECT COALESCE(role_override, role) AS role, username FROM users WHERE id = ? AND active = 1", userId,
+  );
   const job = await readProductionJob(db, jobId);
   if (!job) throw new FileRequestError("Surat kerja tidak ditemukan.", 404);
+  const photoAccess = user?.role === "photographer" && job.catalogKey === PHOTO_KEY && job.createdBy === userId;
+  if (!user || (user.role !== "designer" && user.role !== "admin" && !photoAccess)) {
+    throw new FileRequestError("Anda tidak memiliki akses untuk mengunggah file.", 403);
+  }
+  if (slot) {
+    if (job.catalogKey !== SASH_KEY || job.status === "diambil") {
+      throw new FileRequestError("Gambar posisi hanya tersedia untuk selempang yang belum diambil.", 409);
+    }
+    const replaced = await db.get<StoredLocation & { id: number }>(`
+      SELECT id, storage_name AS storageName, original_name AS name FROM job_files
+      WHERE job_id = ? AND sash_slot = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL`, jobId, slot);
+    return { replaced, designerUsername: null };
+  }
   const restriction = uploadRestriction(job);
   if (restriction) throw new FileRequestError(restriction, 409);
   const replaced = await fileToReplace(db, jobId, replaces, Boolean(job.requiresDesign));
@@ -174,14 +193,15 @@ async function registerUpload(jobId: string, userId: number, upload: SizedUpload
   const result = await db.transaction(async (tx) => {
     const saved = await existingUploadId(tx, jobId, userId, upload);
     if (saved !== null) return { id: saved, replaced: null };
-    const { replaced, designerUsername } = await checkUploadJob(tx, jobId, userId, upload.replaces);
+    const { replaced, designerUsername } = await checkUploadJob(tx, jobId, userId, upload);
     installFile?.();
     const now = Date.now();
+    if (replaced) await tx.run("UPDATE job_files SET replaced_at = ? WHERE id = ?", now, replaced.id);
     const file = await tx.run(
-      "INSERT INTO job_files (job_id, original_name, storage_name, size_bytes, uploaded_by, created_at, upload_key) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      jobId, upload.name, storageName, upload.size, userId, now, upload.key,
+      `INSERT INTO job_files (job_id, original_name, storage_name, size_bytes, uploaded_by, created_at, upload_key, sash_slot, media_type)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      jobId, upload.name, storageName, upload.size, userId, now, upload.key, upload.slot ?? null, upload.mediaType ?? null,
     );
-    if (replaced) await tx.run("UPDATE job_files SET replaced_at = ? WHERE id = ?", now, upload.replaces);
     await tx.run("UPDATE jobs SET updated_at = ?, designer_username = COALESCE(?, designer_username) WHERE id = ?",
       now, designerUsername, jobId);
     return { id: Number(file.lastInsertRowid), replaced };
@@ -215,13 +235,15 @@ async function storeLocalFile(request: Request, jobId: string, userId: number) {
     name,
     replaces: replacement === null ? null : Number(replacement),
     size: length === null ? null : Number(length),
+    slot: request.headers.get("x-sash-slot"),
+    mediaType: request.headers.get("x-image-type"),
   });
   if (!request.body) throw new FileRequestError("Pilih file yang berisi data.", 400);
 
   const db = await getDatabase();
   const saved = await existingUploadId(db, jobId, userId, upload);
   if (saved !== null) return saved;
-  await checkUploadJob(db, jobId, userId, upload.replaces);
+  await checkUploadJob(db, jobId, userId, upload);
 
   const storageName = randomBytes(16).toString("hex");
   const destination = storagePath(jobId, storageName);
@@ -254,9 +276,9 @@ async function storeLocalFile(request: Request, jobId: string, userId: number) {
   }
 }
 
-async function readBlobSize(pathname: string, token: string) {
+async function readBlob(pathname: string, token: string) {
   try {
-    return (await head(pathname, { token })).size;
+    return await head(pathname, { token });
   } catch (error) {
     if (error instanceof BlobNotFoundError) return null;
     throw error;
@@ -282,26 +304,26 @@ export async function handleJobFileUpload(request: Request, jobId: string, userI
   const db = await getDatabase();
   const saved = await existingUploadId(db, jobId, userId, upload);
   if (saved !== null) return { id: saved };
-  await checkUploadJob(db, jobId, userId, upload.replaces);
+  await checkUploadJob(db, jobId, userId, upload);
 
   // The same selection can be completed again after a lost response without overwriting a file.
   const key = createHash("sha256").update(JSON.stringify([jobId, userId, upload])).digest("hex");
   const storageName = "blob:" + key;
   const pathname = blobPath(jobId, { storageName, name: upload.name });
-  const blobSize = await readBlobSize(pathname, token);
-  if (blobSize !== null && blobSize !== upload.size) {
+  const blob = await readBlob(pathname, token);
+  if (blob && (blob.size !== upload.size || (upload.mediaType && blob.contentType !== upload.mediaType))) {
     throw new FileRequestError("Ukuran file tidak sesuai. Pilih file lagi.", 409);
   }
   if (body.action === "complete") {
-    if (blobSize === null) throw new FileRequestError("File belum tersimpan. Coba unggah lagi.", 409);
+    if (!blob) throw new FileRequestError("File belum tersimpan. Coba unggah lagi.", 409);
     return { id: await registerUpload(jobId, userId, { ...upload, size: upload.size }, storageName) };
   }
-  if (blobSize !== null) return { mode: "blob", uploaded: true };
+  if (blob) return { mode: "blob", uploaded: true };
 
   const clientToken = await generateClientTokenFromReadWriteToken({
     token,
     pathname,
-    allowedContentTypes: [JOB_FILE_CONTENT_TYPE],
+    allowedContentTypes: [upload.mediaType ?? JOB_FILE_CONTENT_TYPE],
     maximumSizeInBytes: upload.size,
     validUntil: Date.now() + 60 * 60 * 1000,
     addRandomSuffix: false,
@@ -310,14 +332,16 @@ export async function handleJobFileUpload(request: Request, jobId: string, userI
   return { mode: "blob", uploaded: false, pathname, token: clientToken };
 }
 
-export async function streamJobFile(jobId: string, fileId: number) {
+export async function streamJobFile(jobId: string, fileId: number, preview = false) {
   const db = await getDatabase();
-  const entry = await db.get<StoredLocation & { size: number }>(
-    `SELECT original_name AS name, storage_name AS storageName, size_bytes AS size FROM job_files
+  const entry = await db.get<StoredLocation & { size: number; slot: SashSlot | null; mediaType: string | null }>(
+    `SELECT original_name AS name, storage_name AS storageName, size_bytes AS size, sash_slot AS slot, media_type AS mediaType FROM job_files
     WHERE job_id = ? AND id = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL`,
     jobId, fileId,
   );
   if (!entry) throw new FileRequestError("File tidak ditemukan.", 404);
+  const imageType = preview && entry.slot && isSashImageType(entry.mediaType) ? entry.mediaType : null;
+  if (preview && !imageType) throw new FileRequestError("Pratinjau gambar tidak tersedia.", 404);
 
   if (entry.storageName.startsWith("blob:")) {
     const pathname = blobPath(jobId, entry);
@@ -348,9 +372,9 @@ export async function streamJobFile(jobId: string, fileId: number) {
   return new Response(Readable.toWeb(file.createReadStream()) as ReadableStream, {
     headers: {
       "Cache-Control": "private, no-store",
-      "Content-Disposition": 'attachment; filename="' + fallback + '"; filename*=UTF-8' + "''" + encoded,
+      "Content-Disposition": (imageType ? "inline" : "attachment") + '; filename="' + fallback + '"; filename*=UTF-8' + "''" + encoded,
       "Content-Length": String(entry.size),
-      "Content-Type": JOB_FILE_CONTENT_TYPE,
+      "Content-Type": imageType ?? JOB_FILE_CONTENT_TYPE,
       "X-Content-Type-Options": "nosniff",
     },
   });

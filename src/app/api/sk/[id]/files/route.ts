@@ -5,7 +5,7 @@ import { FileRequestError, handleJobFileUpload } from "@/lib/production-files";
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return Response.json({ error: "Sesi habis. Masuk lagi untuk mengunggah file." }, { status: 401 });
-  if (user.role !== "designer" && user.role !== "admin") {
+  if (user.role !== "designer" && user.role !== "admin" && user.role !== "photographer") {
     return Response.json({ error: "Anda tidak memiliki akses untuk mengunggah file." }, { status: 403 });
   }
   const origin = request.headers.get("origin");

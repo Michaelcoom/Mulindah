@@ -2,8 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { requireRole, type SessionUser } from "@/lib/auth";
+import { isSettled } from "@/lib/order-values";
 import { getDatabase } from "@/lib/db";
-import { recordHistory } from "@/lib/history";
+import { insertHistory } from "@/lib/history";
 import { readProductionJob } from "@/lib/production";
 import { deletePickupFiles, queuePickupFileDeletion } from "@/lib/production-files";
 
@@ -37,7 +38,7 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
     }
     if (!forPrint && job.status !== "selesai") return rejection("SK belum selesai dicetak.", id);
 
-    const paymentBlocked = !forPrint && job.paymentStatus !== "dibayar";
+    const paymentBlocked = !forPrint && !isSettled(job.paymentStatus);
     if (paymentBlocked && !overrideReason) {
       const payment = job.paymentStatus === "dp" ? "Nota masih berstatus DP." :
         job.paymentStatus === null ? "Nota belum dibuat." : "Nota belum dibayar.";
@@ -46,13 +47,15 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
 
     const next = forPrint ? "selesai" : "diambil";
     const now = Date.now();
-    await db.run("UPDATE jobs SET production_status = ?, updated_at = ? WHERE id = ?", next, now, id);
     if (!forPrint) await queuePickupFileDeletion(db, id, now);
-    await db.run("UPDATE orders SET updated_at = ? WHERE id = ?", now, job.orderId);
-    await recordHistory(db, {
-      actorId: user.id, orderId: job.orderId, jobId: id, type: "production_status",
-      from: job.status, to: next, reason: paymentBlocked ? overrideReason : undefined, at: now,
-    });
+    await db.batch([
+      { sql: "UPDATE jobs SET production_status = ?, updated_at = ? WHERE id = ?", args: [next, now, id] },
+      { sql: "UPDATE orders SET updated_at = ? WHERE id = ?", args: [now, job.orderId] },
+      insertHistory({
+        actorId: user.id, orderId: job.orderId, jobId: id, type: "production_status",
+        from: job.status, to: next, reason: paymentBlocked ? overrideReason : undefined, at: now,
+      }),
+    ]);
     return {
       status: "success", title: forPrint ? "Dah bisa diambil" : "Pesanan sudah diambil",
       message: paymentBlocked ? "Pengambilan dicatat dengan alasan dari admin." : undefined, ...context,

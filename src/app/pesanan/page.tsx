@@ -5,6 +5,7 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import { requireRole } from "@/lib/auth";
 import { formatOrderNumber, listOrders } from "@/lib/orders";
 import { formatDate } from "@/lib/order-values";
+import { canCreateOrders } from "@/lib/roles";
 
 export const metadata: Metadata = { title: "Pesanan" };
 
@@ -18,19 +19,19 @@ function paginationUrl(query: string, page: number) {
 }
 
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<Params> }) {
-  const user = await requireRole("admin", "designer", "kasir");
+  const user = await requireRole("admin", "designer", "kasir", "photographer");
   const params = await searchParams;
   const query = typeof params.q === "string" ? params.q.trim().slice(0, 120) : "";
   const requested = typeof params.halaman === "string" ? Number(params.halaman) : 1;
   const page = requested > 0 && Number.isSafeInteger(requested * 25) && Number.isInteger(requested) ? requested : 1;
-  const { orders, hasNext } = await listOrders(query, page);
+  const { orders, hasNext } = await listOrders(query, page, user.role === "photographer" ? user.id : null);
   return (
     <>
       <WorkspaceHeader user={user} page="orders" />
       <main className="page-wrap">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Pesanan</h1>
-          {user.role === "designer" && <Link href="/pesanan/baru" className="action-primary">Pesanan baru</Link>}
+          {canCreateOrders(user.role) && <Link href="/pesanan/baru" className="action-primary">Pesanan baru</Link>}
         </div>
         <form action="/pesanan" className="my-5 flex max-w-2xl flex-wrap items-end gap-2.5">
           <label className="grid min-w-52 flex-1 gap-1.5 text-sm font-semibold">
@@ -51,9 +52,9 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
               </tr></thead>
               <tbody role="rowgroup">
                 {orders.map((order) => (
-                  <tr key={order.id} role="row">
+                  <tr key={order.id} role="row" className="click-row">
                     <th scope="row" role="rowheader" className="break-words">
-                      <Link href={`/pesanan/${order.id}`} className="font-bold text-accent hover:underline">{order.customerName}</Link>
+                      <Link href={`/pesanan/${order.id}`} className="row-target font-bold text-accent hover:underline">{order.customerName}</Link>
                       <p className="mt-0.5 text-sm font-normal text-muted">{formatDate(order.createdAt)}</p>
                     </th>
                     <td role="cell" className="text-sm font-medium">

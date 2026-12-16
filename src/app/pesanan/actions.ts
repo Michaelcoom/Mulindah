@@ -7,7 +7,7 @@ import { validCustomerName, validPhoneNumber } from "@/lib/form-values";
 import { createInvoice, createOrder, OrderInputError, readNonnegativeInteger, readOrder, updatePayment, type WorkItem } from "@/lib/orders";
 
 export type OrderFormState = { error: string | null };
-type SavedOrder = OrderFormState & { orderId?: number; photoJobs?: (string | null)[] };
+type SavedOrder = OrderFormState & { orderId?: number; jobIds?: string[] };
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -32,13 +32,12 @@ function parseItems(value: string): WorkItem[] {
     const height = Number(text(item.height));
     const unit = text(item.unit);
     const quantity = readNonnegativeInteger(text(item.quantity));
+    const notes = text(item.notes);
 
     if (!productTypeId || (rawOption && !optionId)) throw new OrderInputError(`Pilih jenis yang valid untuk item ${index + 1}.`);
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || !unit || unit.length > 12) {
-      throw new OrderInputError(`Isi lebar, tinggi, dan satuan yang valid untuk item ${index + 1}.`);
-    }
     if (!quantity) throw new OrderInputError(`Jumlah item ${index + 1} harus berupa bilangan bulat positif.`);
-    return { productTypeId, optionId, width, height, unit, quantity };
+    if (notes.length > 1000) throw new OrderInputError(`Catatan item ${index + 1} maksimal 1000 karakter.`);
+    return { productTypeId, optionId, width, height, unit, quantity, notes, specifications: item.specifications };
   });
 }
 
@@ -49,7 +48,7 @@ function refreshOrders(orderId: number) {
 }
 
 export async function saveOrder(_state: OrderFormState, form: FormData): Promise<SavedOrder> {
-  const user = await requireRole("designer");
+  const user = await requireRole("designer", "photographer");
   const name = text(form.get("customerName"));
   const phone = text(form.get("phoneNumber"));
   const key = text(form.get("requestKey"));
@@ -68,9 +67,9 @@ export async function saveOrder(_state: OrderFormState, form: FormData): Promise
   }
 
   refreshOrders(id);
-  if (form.get("withPhotos") === "yes") {
+  if (form.get("withUploads") === "yes") {
     const jobs = (await readOrder(id))?.jobs ?? [];
-    return { error: null, orderId: id, photoJobs: jobs.map((job) => job.requiresDesign ? null : job.id) };
+    return { error: null, orderId: id, jobIds: jobs.map((job) => job.id) };
   }
   redirect(`/pesanan/${id}`);
 }

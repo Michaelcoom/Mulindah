@@ -4,25 +4,30 @@ import { notFound } from "next/navigation";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { PaymentBadge, StatusBadge } from "@/components/status-badge";
 import { requireRole } from "@/lib/auth";
-import { formatDate, formatRupiah, formatSize, PAYMENT_METHOD, PRODUCTION_STATUS } from "@/lib/order-values";
+import { formatDate, formatRupiah, PAYMENT_METHOD, PRODUCTION_STATUS } from "@/lib/order-values";
 import { formatOrderNumber, readInvoice, readOrder, readNonnegativeInteger } from "@/lib/orders";
 import { readActiveFiles, uploadRestriction } from "@/lib/production";
 import { InvoiceForm } from "./invoice-form";
 import { JobFileEditor } from "./job-file-editor";
+import { JobFileLink } from "@/components/job-file-links";
+import { SashPreview } from "@/components/sash-preview";
+import { jobSpecificationRows } from "@/lib/job-specification-rows";
+import { PHOTO_KEY, SASH_KEY, SASH_SLOTS } from "@/lib/catalog";
+import { canCreateOrders } from "@/lib/roles";
 
 export const metadata: Metadata = { title: "Detail pesanan" };
 
 export default async function OrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await requireRole("admin", "kasir", "designer");
+  const user = await requireRole("admin", "kasir", "designer", "photographer");
   const orderId = readNonnegativeInteger((await params).id);
   if (!orderId) notFound();
-  const result = await readOrder(orderId);
+  const canManageNota = user.role === "admin" || user.role === "kasir";
+  const [result, billing] = await Promise.all([readOrder(orderId), canManageNota ? readInvoice(orderId) : null]);
   if (!result) notFound();
 
   const { order, jobs } = result;
-  const canManageNota = user.role === "admin" || user.role === "kasir";
-  const canManageFiles = user.role === "admin" || user.role === "designer";
-  const billing = canManageNota ? await readInvoice(order.id) : null;
+  if (user.role === "photographer" && (order.createdBy !== user.id || jobs.some((job) => job.catalogKey !== PHOTO_KEY))) notFound();
+  const canManageFiles = user.role === "admin" || canCreateOrders(user.role);
   const files = canManageFiles ? await readActiveFiles(jobs.map((job) => job.id)) : null;
   const invoice = billing?.invoice;
   const invoiceJobs = jobs.map(({ id, product, option, quantity }) => ({ id, product, option, quantity }));
@@ -32,8 +37,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
       <WorkspaceHeader user={user} page="orders" />
       <main className="page-wrap">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          {user.role === "designer" && (
-            <Link href="/dashboard/designer" className="action-secondary">Kembali ke dasbor</Link>
+          {canCreateOrders(user.role) && (
+            <Link href={`/dashboard/${user.role}`} className="action-secondary">Kembali ke dasbor</Link>
           )}
           <Link href="/pesanan" className="text-sm font-semibold text-accent hover:underline">Semua pesanan</Link>
           {user.role === "admin" && (
@@ -62,7 +67,15 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
               <ul className="divide-y divide-line">
                 {jobs.map((job) => {
                   const price = billing?.prices.get(job.id);
-                  const jobFiles = files?.get(job.id) ?? [];
+                  const activeFiles = files?.get(job.id) ?? [];
+                  const jobFiles = activeFiles.filter((file) => file.sashSlot === null);
+                  const sashFiles = activeFiles.filter((file) => file.sashSlot !== null);
+                  const sash = job.specifications.sash ?? {};
+                  const hasSashPreview = job.catalogKey === SASH_KEY && (sashFiles.length > 0 || Object.values(sash).some(Boolean));
+                  const sashContent = Object.fromEntries(SASH_SLOTS.map((slot) => {
+                    const file = sashFiles.find((image) => image.sashSlot === slot);
+                    return [slot, { text: sash[slot], image: file ? `/api/sk/${job.id}/files/${file.id}?preview=1` : undefined }];
+                  }));
                   return (
                     <li key={job.id} className="grid gap-3 px-4 py-4 sm:px-5">
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -73,11 +86,21 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                         <StatusBadge label={PRODUCTION_STATUS[job.productionStatus]} tone={job.productionStatus === "selesai" ? "success" : "active"} />
                       </div>
                       <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                        <div><dt className="text-muted">Ukuran</dt><dd className="mt-0.5 font-semibold wrap-anywhere">{formatSize(job.width, job.height, job.unit)}</dd></div>
                         <div><dt className="text-muted">Jumlah</dt><dd className="mt-0.5 font-semibold">{job.quantity}</dd></div>
-                        <div><dt className="text-muted">Designer</dt><dd className="mt-0.5 font-semibold wrap-anywhere">{job.designerUsername}</dd></div>
+                        <div><dt className="text-muted">{job.catalogKey === PHOTO_KEY ? "Fotografer" : "Designer"}</dt><dd className="mt-0.5 font-semibold wrap-anywhere">{job.designerUsername}</dd></div>
                         <div><dt className="text-muted">Dicetak oleh</dt><dd className="mt-0.5 font-semibold wrap-anywhere">{job.printedBy ?? "—"}</dd></div>
+                        {jobSpecificationRows(job).map(({ label, value }, index) => (
+                          <div key={`${label}-${index}`} className={label === "Catatan" ? "col-span-full" : ""}>
+                            <dt className="text-muted">{label}</dt><dd className="mt-0.5 font-semibold wrap-anywhere whitespace-pre-wrap">{value}</dd>
+                          </div>
+                        ))}
                       </dl>
+                      {hasSashPreview && <SashPreview content={sashContent} />}
+                      {sashFiles.length > 0 && (
+                        <ul aria-label="Gambar selempang" className="grid gap-1 text-sm">
+                          {sashFiles.map((file) => <li key={file.id}><JobFileLink file={file} /></li>)}
+                        </ul>
+                      )}
                       {canManageNota && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           {price !== undefined && <p className="text-sm text-muted">{formatRupiah(price)} per unit · <strong className="text-ink">{formatRupiah(price * job.quantity)}</strong></p>}
@@ -85,7 +108,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                         </div>
                       )}
                       {files && (job.productionStatus !== "diambil" || jobFiles.length > 0) && (
-                        <JobFileEditor jobId={job.id} files={jobFiles} requiresDesign={Boolean(job.requiresDesign)}
+                        <JobFileEditor jobId={job.id} files={jobFiles} requiresDesign={Boolean(job.requiresDesign)} photo={job.catalogKey === PHOTO_KEY}
                           restriction={uploadRestriction({
                             requiresDesign: job.requiresDesign, status: job.productionStatus, paymentStatus: order.paymentStatus,
                           })} />
@@ -110,7 +133,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                 <dl className="mb-5 grid gap-2.5 border-b border-line pb-4 text-sm">
                   <div className="flex justify-between gap-2"><dt className="text-muted">Total nota</dt><dd className="font-semibold">{formatRupiah(invoice.total)}</dd></div>
                   <div className="flex justify-between gap-2"><dt className="text-muted">{invoice.paymentStatus === "dp" ? "Uang muka (DP)" : "Dibayar"}</dt><dd className="font-semibold">{formatRupiah(invoice.paid)}</dd></div>
-                  <div className="flex justify-between gap-2"><dt className="text-muted">Sisa pembayaran</dt><dd className="font-semibold">{formatRupiah(invoice.total - invoice.paid)}</dd></div>
+                  {invoice.paymentStatus === "bon_spesial" && <div className="flex justify-between gap-2"><dt className="text-muted">Bon Spesial</dt><dd className="font-semibold">{formatRupiah(invoice.total - invoice.paid)}</dd></div>}
+                  <div className="flex justify-between gap-2"><dt className="text-muted">Sisa pembayaran</dt><dd className="font-semibold">{formatRupiah(invoice.paymentStatus === "bon_spesial" ? 0 : invoice.total - invoice.paid)}</dd></div>
                   <div className="flex justify-between gap-2"><dt className="text-muted">Jenis pembayaran</dt><dd className="font-semibold">{invoice.paymentMethod ? PAYMENT_METHOD[invoice.paymentMethod] : "—"}</dd></div>
                 </dl>
               )}

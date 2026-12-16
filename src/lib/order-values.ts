@@ -1,7 +1,8 @@
 export const PAYMENT_STATUS = {
   belum_bayar: "Belum bayar",
   dp: "DP",
-  dibayar: "Dibayar",
+  dibayar: "Lunas",
+  bon_spesial: "Bon Spesial",
 } as const;
 
 export const PAYMENT_METHOD = {
@@ -22,7 +23,16 @@ export type PaymentMethod = keyof typeof PAYMENT_METHOD;
 export type ProductionStatus = keyof typeof PRODUCTION_STATUS;
 
 export function isApproved(status: PaymentStatus | null) {
-  return status === "dp" || status === "dibayar";
+  return status === "dp" || isSettled(status);
+}
+
+export function isSettled(status: PaymentStatus | null) {
+  return status === "dibayar" || status === "bon_spesial";
+}
+
+// SQLite's payment_status tracks the cash portion independently of the Bon flag.
+export function cashStatus(status: PaymentStatus, paid: number) {
+  return status === "bon_spesial" ? (paid > 0 ? "dp" : "belum_bayar") : status;
 }
 
 const rupiah = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 });

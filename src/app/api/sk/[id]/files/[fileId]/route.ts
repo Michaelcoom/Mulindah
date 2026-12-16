@@ -1,7 +1,9 @@
 import { getCurrentUser } from "@/lib/auth";
 import { FileRequestError, streamJobFile } from "@/lib/production-files";
+import { getDatabase } from "@/lib/db";
+import { ownsPhotoJob } from "@/lib/production";
 
-export async function GET(_request: Request, { params }: { params: Promise<{ id: string; fileId: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string; fileId: string }> }) {
   const user = await getCurrentUser();
   if (!user) return new Response("Masuk untuk mengunduh file.", { status: 401 });
   if (user.role === "kasir") return new Response("Anda tidak memiliki akses ke file ini.", { status: 403 });
@@ -12,7 +14,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     return new Response("File tidak ditemukan.", { status: 404 });
   }
   try {
-    return await streamJobFile(id, number);
+    if (user.role === "photographer" && !await ownsPhotoJob(await getDatabase(), id, user.id)) {
+      return new Response("File tidak ditemukan.", { status: 404 });
+    }
+    return await streamJobFile(id, number, new URL(request.url).searchParams.has("preview"));
   } catch (error) {
     if (error instanceof FileRequestError) return new Response(error.message, { status: error.status });
     console.error("Failed to read upload:", error);

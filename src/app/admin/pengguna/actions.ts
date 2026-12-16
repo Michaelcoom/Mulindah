@@ -34,8 +34,9 @@ export async function addUser(form: FormData): Promise<AdminResult> {
   const result = await db.transaction(async (db) => {
     if (!await readActiveAdmin(db, admin.id)) return { error: "Akses admin sudah berubah." };
     const now = Date.now();
-    const inserted = await db.run(`INSERT INTO users (username, password_hash, role, created_at, updated_at)
-      VALUES (?,?,?,?,?) ON CONFLICT(username) DO NOTHING`, username, hash, role, now, now);
+    const photographer = role === "photographer";
+    const inserted = await db.run(`INSERT INTO users (username, password_hash, role, role_override, created_at, updated_at)
+      VALUES (?,?,?,?,?,?) ON CONFLICT(username) DO NOTHING`, username, hash, photographer ? "designer" : role, photographer ? role : null, now, now);
     return inserted.changes ? { message: "Pengguna ditambahkan." } : { error: "Nama pengguna sudah dipakai." };
   });
   if ("message" in result) revalidatePath("/admin/pengguna");
@@ -51,7 +52,7 @@ export async function saveUserAccess(id: number, form: FormData): Promise<AdminR
   const db = await getDatabase();
   const outcome = await db.transaction(async (db) => {
     if (!await readActiveAdmin(db, admin.id)) return { error: "Akses admin sudah berubah." };
-    const user = await db.get("SELECT role, active FROM users WHERE id = ?", id) as { role: Role; active: number } | undefined;
+    const user = await db.get<{ role: Role; active: number }>("SELECT COALESCE(role_override, role) AS role, active FROM users WHERE id = ?", id);
     if (!user) return { error: "Pengguna tidak ditemukan." };
     if (user.role === role && user.active === Number(active)) return { changed: false };
     if (user.role === "admin" && user.active === 1 && (role !== "admin" || active !== "1") &&
@@ -59,7 +60,9 @@ export async function saveUserAccess(id: number, form: FormData): Promise<AdminR
       return { error: "Aktifkan akun admin lain sebelum mengubah akses akun ini." };
     }
 
-    await db.run("UPDATE users SET role = ?, active = ?, updated_at = ? WHERE id = ?", role, Number(active), Date.now(), id);
+    const photographer = role === "photographer";
+    await db.run("UPDATE users SET role = ?, role_override = ?, active = ?, updated_at = ? WHERE id = ?",
+      photographer ? "designer" : role, photographer ? role : null, Number(active), Date.now(), id);
     await db.run("DELETE FROM sessions WHERE user_id = ?", id);
     return { changed: true };
   });

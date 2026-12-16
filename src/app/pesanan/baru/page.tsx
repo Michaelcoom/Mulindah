@@ -3,14 +3,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { requireRole } from "@/lib/auth";
-import { readProductTypes } from "@/lib/orders";
+import { canSelectProduct, readProductTypes } from "@/lib/orders";
 import { OrderForm } from "./order-form";
 
 export const metadata: Metadata = { title: "Pesanan baru" };
 
 export default async function NewOrderPage() {
-  const user = await requireRole("designer");
-  const products = await readProductTypes();
+  const user = await requireRole("designer", "photographer");
+  const products = (await readProductTypes()).filter((product) => canSelectProduct(user, product));
 
   return (
     <>

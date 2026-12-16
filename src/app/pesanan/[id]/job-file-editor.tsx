@@ -9,8 +9,8 @@ import { selectUploadFiles, uploadJobs, validateUploadFiles, type SelectedFile, 
 import type { JobFile } from "@/lib/production";
 import { completeDesign } from "./design-actions";
 
-export function JobFileEditor({ jobId, files, requiresDesign, restriction }: {
-  jobId: string; files: JobFile[]; requiresDesign: boolean; restriction: string | null;
+export function JobFileEditor({ jobId, files, requiresDesign, photo, restriction }: {
+  jobId: string; files: JobFile[]; requiresDesign: boolean; photo: boolean; restriction: string | null;
 }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
@@ -23,6 +23,7 @@ export function JobFileEditor({ jobId, files, requiresDesign, restriction }: {
   const canUpload = restriction === null;
   const showPicker = canUpload && (replacing !== null || !requiresDesign || files.length === 0);
   const fieldId = `production-file-${jobId}`;
+  const title = requiresDesign ? "File desain" : photo ? "File foto" : "File cetak";
 
   function chooseReplacement(file: JobFile | null) {
     setReplacing(file);
@@ -53,7 +54,7 @@ export function JobFileEditor({ jobId, files, requiresDesign, restriction }: {
 
   return (
     <div className="grid gap-3 border-t border-line pt-3">
-      <h4 className="text-sm font-bold">{requiresDesign ? "File desain" : "File foto (opsional)"}</h4>
+      <h4 className="text-sm font-bold">{title}{!requiresDesign && " (opsional)"}</h4>
       {files.length ? (
         <ul className="grid gap-1 text-sm">
           {files.map((file) => (
@@ -66,14 +67,14 @@ export function JobFileEditor({ jobId, files, requiresDesign, restriction }: {
             </li>
           ))}
         </ul>
-      ) : <div><StatusBadge label={requiresDesign ? "File belum ada" : "Tanpa file foto"}
+      ) : <div><StatusBadge label={photo ? "Tanpa file foto" : "File belum ada"}
         tone={requiresDesign ? "warning" : "neutral"} /></div>}
       {restriction && requiresDesign && files.length === 0 && <p className="text-sm text-muted">{restriction}</p>}
       {showPicker && (
         <form onSubmit={upload} className="grid gap-2">
           {replacing && <label htmlFor={fieldId} className="text-sm font-semibold wrap-anywhere">Ganti {replacing.name}</label>}
           <input id={fieldId} ref={input} type="file" multiple={!requiresDesign && !replacing} className="file-control"
-            aria-label={replacing ? `File pengganti ${replacing.name}` : requiresDesign ? "Pilih file desain" : "Pilih file foto"}
+            aria-label={replacing ? `File pengganti ${replacing.name}` : `Pilih ${title.toLowerCase()}`}
             disabled={busy} onChange={(event) => {
               setSelected(selectUploadFiles(event.target.files));
               setError(null);

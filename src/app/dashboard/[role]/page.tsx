@@ -5,12 +5,12 @@ import { JobFileLink } from "@/components/job-file-links";
 import { PaymentBadge, StatusBadge } from "@/components/status-badge";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { requireRole } from "@/lib/auth";
-import { readDashboard, readPrintQueueCursor } from "@/lib/dashboard";
+import { readDashboard } from "@/lib/dashboard";
 import { isApproved, PRODUCTION_STATUS } from "@/lib/order-values";
 import { readActiveFiles, readRecentOperators } from "@/lib/production";
-import { isRole, ROLE_LABEL, ROLES, type Role } from "@/lib/roles";
+import { canCreateOrders, isRole, ROLE_LABEL, ROLES, type Role } from "@/lib/roles";
+import { PHOTO_KEY } from "@/lib/catalog";
 import { OperatorPrint } from "./operator-print";
-import { PrintQueueSound } from "./print-queue-sound";
 
 type PageProps = { params: Promise<{ role: string }>; searchParams: Promise<{ halaman?: string | string[] }> };
 type Job = Awaited<ReturnType<typeof readDashboard>>["jobs"][number];
@@ -39,23 +39,23 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
   const user = await requireRole("admin", role);
   const { halaman } = await searchParams;
   const requested = typeof halaman === "string" ? Number(halaman) : 1;
-  const isQueue = role === "designer" || role === "cetak";
+  const isQueue = role !== "admin";
   const page = isQueue && Number.isSafeInteger(requested) && requested > 0 && Number.isSafeInteger(requested * 20) ? requested : 1;
-  const printQueueCursor = user.role === "cetak" ? await readPrintQueueCursor() : null;
-  const { view, metrics, jobs, hasNext } = await readDashboard(role, page);
+  const [{ view, metrics, jobs, hasNext, cursor }, names] = await Promise.all([
+    readDashboard(role, page, user.role === "photographer" ? user.id : null),
+    user.role === "cetak" ? readRecentOperators() : [],
+  ]);
   const files = role === "cetak" ? await readActiveFiles(jobs.map((job) => job.id)) : null;
-  const names = user.role === "cetak" ? await readRecentOperators() : [];
 
   return (
     <>
-      <WorkspaceHeader user={user} />
+      <WorkspaceHeader user={user} queueCursor={cursor} />
       <main className="page-wrap">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{view.title}</h1>
-          {user.role === "designer" && <Link href="/pesanan/baru" className="action-primary">Pesanan baru</Link>}
+          {canCreateOrders(user.role) && <Link href="/pesanan/baru" className="action-primary">Pesanan baru</Link>}
           {(user.role === "cetak" || user.role === "kasir") && <Link href="/scan" className="action-primary">Scan SK</Link>}
         </div>
-        {printQueueCursor !== null && <PrintQueueSound key={user.id} initialCursor={printQueueCursor} />}
         {user.role === "admin" && (
           <nav aria-label="Dasbor per peran" className="mt-5 flex flex-wrap gap-1.5">
             {ROLES.map((item) => (
@@ -66,7 +66,7 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
             ))}
           </nav>
         )}
-        <section aria-label="Ringkasan antrean" className="mt-6">
+        {metrics.length > 0 && <section aria-label="Ringkasan antrean" className="mt-6">
           <dl className={`grid grid-cols-1 gap-3 min-[390px]:grid-cols-2 sm:gap-4 ${metrics.length === 4 ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
             {metrics.map(({ key, label, unit, value }) => (
               <div key={key} className="panel flex flex-col-reverse gap-1.5 px-4 py-4 sm:px-5 sm:py-5">
@@ -78,7 +78,7 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
               </div>
             ))}
           </dl>
-        </section>
+        </section>}
         <section aria-labelledby="queue-heading" className="panel mt-7 overflow-hidden">
           <h2 id="queue-heading" className="px-4 py-4 text-xl font-bold tracking-tight sm:px-5">{view.queue}</h2>
           {jobs.length === 0 ? (
@@ -96,9 +96,9 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
                 {jobs.map((job) => {
                   const active = files?.get(job.id);
                   return (
-                  <tr key={job.id} role="row">
+                  <tr key={job.id} role="row" className="click-row">
                     <th scope="row" role="rowheader" className="text-sm font-bold whitespace-nowrap text-accent">
-                      {user.role === "cetak" ? job.id : <Link href={`/pesanan/${job.orderId}`} className="hover:underline">{job.id}</Link>}
+                      {user.role === "cetak" ? job.id : <Link href={`/pesanan/${job.orderId}`} className="row-target hover:underline">{job.id}</Link>}
                     </th>
                     <td role="cell" className="font-medium break-words">{job.customer}</td>
                     <td role="cell" className="text-muted">
@@ -107,7 +107,7 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
                     <td role="cell">
                       {files ? active?.length ? (
                         <ul className="grid gap-1 text-sm">{active.map((file) => <li key={file.id}><JobFileLink file={file} /></li>)}</ul>
-                      ) : <StatusBadge label={job.requiresDesign ? "File belum ada" : "Tanpa file foto"}
+                      ) : <StatusBadge label={job.catalogKey === PHOTO_KEY ? "Tanpa file foto" : "File belum ada"}
                         tone={job.requiresDesign ? "warning" : "neutral"} /> : <QueueStatus job={job} role={role} />}
                     </td>
                     {files && (

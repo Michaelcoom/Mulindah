@@ -1,8 +1,10 @@
 import type { UploadPreparation } from "@/lib/production-files";
 import { JOB_FILE_CONTENT_TYPE, MAX_JOB_FILE_BYTES } from "@/lib/upload-limit";
+import type { SashSlot } from "@/lib/catalog";
 
 export type SelectedFile = { file: File; key: string };
 export type UploadProgress = { label: string; percent: number };
+type UploadTask = { jobId: string; selected: SelectedFile; replaces?: number; slot?: SashSlot };
 
 export function selectUploadFiles(files: FileList | null): SelectedFile[] {
   return Array.from(files ?? [], (file) => ({
@@ -18,14 +20,18 @@ export function validateUploadFiles(files: SelectedFile[]) {
   }
 }
 
-function uploadLocalFile(url: string, { file, key }: SelectedFile, replaces: number | null, progress: (percent: number) => void) {
+function uploadLocalFile(url: string, { selected: { file, key }, replaces, slot }: UploadTask, progress: (percent: number) => void) {
   return new Promise<void>((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open("POST", url);
     request.setRequestHeader("Content-Type", JOB_FILE_CONTENT_TYPE);
     request.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
     request.setRequestHeader("X-Upload-Key", key);
-    if (replaces !== null) request.setRequestHeader("X-Replaces-File", String(replaces));
+    if (replaces !== undefined) request.setRequestHeader("X-Replaces-File", String(replaces));
+    if (slot) {
+      request.setRequestHeader("X-Sash-Slot", slot);
+      request.setRequestHeader("X-Image-Type", file.type);
+    }
     request.responseType = "json";
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) progress(Math.round(event.loaded * 100 / event.total));
@@ -39,8 +45,10 @@ function uploadLocalFile(url: string, { file, key }: SelectedFile, replaces: num
   });
 }
 
-async function uploadFile(jobId: string, selected: SelectedFile, replaces: number | null, progress: (percent: number) => void) {
+async function uploadFile(task: UploadTask, progress: (percent: number) => void) {
+  const { jobId, selected, replaces = null, slot } = task;
   const { file, key } = selected;
+  const mediaType = slot ? file.type : undefined;
   const url = `/api/sk/${encodeURIComponent(jobId)}/files`;
   const failed = `Unggahan ${file.name} gagal. Coba lagi.`;
 
@@ -48,7 +56,7 @@ async function uploadFile(jobId: string, selected: SelectedFile, replaces: numbe
     const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, key, name: file.name, size: file.size, replaces }),
+      body: JSON.stringify({ action, key, name: file.name, size: file.size, replaces, slot, mediaType }),
     }).catch(() => {
       throw new Error(`Sambungan terputus saat mengunggah ${file.name}. Coba lagi.`);
     });
@@ -62,14 +70,14 @@ async function uploadFile(jobId: string, selected: SelectedFile, replaces: numbe
     progress(100);
     return;
   }
-  if (prepared.mode === "local") return uploadLocalFile(url, selected, replaces, progress);
+  if (prepared.mode === "local") return uploadLocalFile(url, task, progress);
 
   if (!prepared.uploaded) {
     const { put } = await import("@vercel/blob/client");
     await put(prepared.pathname, file, {
       access: "private",
       token: prepared.token,
-      contentType: JOB_FILE_CONTENT_TYPE,
+      contentType: mediaType ?? JOB_FILE_CONTENT_TYPE,
       multipart: file.size >= 100 * 1024 * 1024,
       onUploadProgress: ({ percentage }) => progress(Math.round(percentage)),
     }).catch(() => {
@@ -81,12 +89,12 @@ async function uploadFile(jobId: string, selected: SelectedFile, replaces: numbe
 }
 
 export async function uploadJobs(
-  tasks: { jobId: string; selected: SelectedFile; replaces?: number }[],
+  tasks: UploadTask[],
   progress: (value: UploadProgress) => void,
 ) {
   for (const [index, task] of tasks.entries()) {
     const label = `${index + 1}/${tasks.length} · ${task.selected.file.name}`;
     progress({ label, percent: 0 });
-    await uploadFile(task.jobId, task.selected, task.replaces ?? null, (percent) => progress({ label, percent }));
+    await uploadFile(task, (percent) => progress({ label, percent }));
   }
 }

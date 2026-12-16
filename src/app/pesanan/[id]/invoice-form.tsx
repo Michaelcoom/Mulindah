@@ -12,11 +12,13 @@ export function InvoiceForm({ orderId, jobs, invoice }: { orderId: number; jobs:
   const [prices, setPrices] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<PaymentStatus>(invoice?.paymentStatus ?? "belum_bayar");
   const [method, setMethod] = useState<string>(invoice?.paymentMethod ?? "");
-  const [deposit, setDeposit] = useState(invoice?.paymentStatus === "dp" ? String(invoice.paid) : "");
+  const [deposit, setDeposit] = useState(invoice?.paid && invoice.paymentStatus !== "dibayar" ? String(invoice.paid) : "");
 
   const total = invoice?.total ?? jobs.reduce((sum, job) => sum + (Number(prices[job.id]) || 0) * job.quantity, 0);
   const paid = status === "dibayar" ? total : status === "dp" ? Number(deposit) || 0 : 0;
-  const remaining = Math.max(0, total - paid);
+  const bon = status === "bon_spesial";
+  const bonAmount = total - (invoice && invoice.paid < total ? invoice.paid : 0);
+  const remaining = bon ? 0 : Math.max(0, total - paid);
 
   return (
     <form action={action}>
@@ -45,14 +47,20 @@ export function InvoiceForm({ orderId, jobs, invoice }: { orderId: number; jobs:
               {Object.entries(PAYMENT_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </div>
-          <div className="grid gap-1.5 text-sm font-semibold">
+          {bon ? (
+            <p className="self-end rounded-lg bg-surface p-3 text-sm" role="status">
+              <strong>Bon Spesial {formatRupiah(bonAmount)}</strong>. Desain dan pengambilan diizinkan.
+              Ubah ke Lunas saat uang diterima.
+              {invoice?.paymentStatus === "dibayar" && invoice.paid > 0 && " Pembayaran sebelumnya akan dibatalkan di rekap."}
+            </p>
+          ) : <div className="grid gap-1.5 text-sm font-semibold">
             <label htmlFor="payment-method">Jenis pembayaran</label>
             <select id="payment-method" name="paymentMethod" className="field-control" value={method} onChange={(event) => setMethod(event.target.value)}
               required={status === "dp" || (status === "dibayar" && total > 0)}>
               <option value="">Pilih jenis</option>
               {Object.entries(PAYMENT_METHOD).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
-          </div>
+          </div>}
         </div>
         {status === "dp" && (
           <label className="grid gap-1.5 text-sm font-semibold">
@@ -61,7 +69,7 @@ export function InvoiceForm({ orderId, jobs, invoice }: { orderId: number; jobs:
               value={deposit} onChange={(event) => setDeposit(event.target.value)} />
           </label>
         )}
-        {(!invoice || remaining !== invoice.total - invoice.paid) && (
+        {(!invoice || remaining !== (invoice.paymentStatus === "bon_spesial" ? 0 : invoice.total - invoice.paid)) && (
           <dl className="grid gap-2 rounded-lg bg-surface px-3.5 py-3 text-sm" aria-live="polite">
             {!invoice && <div className="flex justify-between gap-2"><dt>Total nota</dt><dd className="font-bold tabular-nums">{formatRupiah(total)}</dd></div>}
             <div className="flex justify-between gap-2">

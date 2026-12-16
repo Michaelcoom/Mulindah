@@ -11,7 +11,7 @@ export function OperatorPrint({ jobId, names }: { jobId: string; names: string[]
 
   return (
     <>
-      <button type="button" className="action-primary whitespace-nowrap" onClick={() => {
+      <button type="button" className="row-target action-primary whitespace-nowrap" onClick={() => {
         setName("");
         dialog.current?.showModal();
       }}>Cetak SK</button>

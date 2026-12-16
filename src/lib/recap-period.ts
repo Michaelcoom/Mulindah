@@ -56,8 +56,9 @@ export function recapPeriod(params: RecapParams) {
   };
 }
 
-export function recapLink(period: Period, date: string, page = 1) {
+export function recapLink(period: Period, date: string, page = 1, hidden = false) {
   const params = new URLSearchParams({ periode: period, tanggal: date });
+  if (hidden) params.set("tersembunyi", "1");
   if (page > 1) params.set("halaman", String(page));
   return `/rekap?${params}`;
 }

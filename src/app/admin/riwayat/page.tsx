@@ -20,6 +20,7 @@ const detailLabels: Record<string, string> = {
   customerName: "Pelanggan", phoneNumber: "No. HP", product: "Jenis", option: "Subjenis", width: "Lebar",
   height: "Tinggi", unit: "Satuan", quantity: "Jumlah", designer: "Designer", operator: "Dicetak oleh",
   printedAt: "Waktu cetak", price: "Harga satuan", total: "Total nota", paid: "Dibayar", method: "Jenis pembayaran",
+  notes: "Catatan", specifications: "Spesifikasi",
 };
 
 type Row = {
@@ -124,7 +125,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
         {entries.length ? (
           <ol className="divide-y divide-line">
             {entries.slice(0, PAGE_SIZE).map((entry) => (
-              <li key={entry.id} className="px-4 py-4 sm:px-5">
+              <li key={entry.id} className="click-row px-4 py-4 sm:px-5">
                 <div className="flex flex-wrap items-start justify-between gap-1">
                   <h2 className="font-bold">
                     {entry.type === "print_sk" && !entry.enteredName ? "Cetak ulang SK" : eventLabels[entry.type]}
@@ -132,7 +133,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
                   <time className="text-sm text-muted" dateTime={new Date(entry.date).toISOString()}>{formatDate(entry.date)}</time>
                 </div>
                 <p className="mt-1 text-sm text-muted wrap-anywhere">
-                  <Link href={`/pesanan/${entry.orderId}`} className="font-semibold text-accent hover:underline">
+                  <Link href={`/pesanan/${entry.orderId}`} className="row-target font-semibold text-accent hover:underline">
                     {entry.jobId ?? entry.invoiceId ?? `Pesanan ${formatOrderNumber(entry.orderId)}`} · {entry.customer}
                   </Link>
                   {" · Akun "}{entry.actor}

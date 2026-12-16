@@ -14,8 +14,7 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
   const { id } = await params;
   const orderId = await (await getDatabase()).value("SELECT order_id FROM invoices WHERE id = ?", id) as number | undefined;
   if (!orderId) notFound();
-  const result = await readOrder(orderId);
-  const billing = await readInvoice(orderId);
+  const [result, billing] = await Promise.all([readOrder(orderId), readInvoice(orderId)]);
   if (!result || !billing) notFound();
   const { invoice, prices } = billing;
 
@@ -32,7 +31,8 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
           return (
             <li key={job.id}>
               <p className="font-bold">{job.product}{job.option && ` · ${job.option}`}</p>
-              <p>{formatSize(job.width, job.height, job.unit)}</p>
+              {job.hasDimensions === 1 && <p>{formatSize(job.width, job.height, job.unit)}</p>}
+              {(job.specifications.details ?? []).map(({ label, value }) => <p key={label}>{label} {value}</p>)}
               <div className="receipt-row">
                 <span>{job.quantity} × {price === undefined ? "—" : formatRupiah(price)}</span>
                 <strong>{price === undefined ? "—" : formatRupiah(price * job.quantity)}</strong>
@@ -44,7 +44,8 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
       <dl className="receipt-section">
         <ReceiptRow label="Total"><strong>{formatRupiah(invoice.total)}</strong></ReceiptRow>
         <ReceiptRow label={invoice.paymentStatus === "dp" ? "Uang muka (DP)" : "Dibayar"}>{formatRupiah(invoice.paid)}</ReceiptRow>
-        <ReceiptRow label="Sisa pembayaran"><strong>{formatRupiah(invoice.total - invoice.paid)}</strong></ReceiptRow>
+        {invoice.paymentStatus === "bon_spesial" && <ReceiptRow label="Bon Spesial">{formatRupiah(invoice.total - invoice.paid)}</ReceiptRow>}
+        <ReceiptRow label="Sisa pembayaran"><strong>{formatRupiah(invoice.paymentStatus === "bon_spesial" ? 0 : invoice.total - invoice.paid)}</strong></ReceiptRow>
         <ReceiptRow label="Jenis pembayaran">{invoice.paymentMethod ? PAYMENT_METHOD[invoice.paymentMethod] : "—"}</ReceiptRow>
         <ReceiptRow label="Status">{PAYMENT_STATUS[invoice.paymentStatus]}</ReceiptRow>
       </dl>

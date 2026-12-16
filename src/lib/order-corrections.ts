@@ -3,11 +3,12 @@ import "server-only";
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { formText, validCustomerName, validPhoneNumber } from "@/lib/form-values";
 import { recordHistory } from "@/lib/history";
-import { isApproved, PAYMENT_METHOD, PRODUCTION_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
-import { OrderInputError, readInvoice, readNonnegativeInteger, readOrder, readProductTypes, type Job, type ProductType } from "@/lib/orders";
+import { cashStatus, isApproved, isSettled, PAYMENT_METHOD, PRODUCTION_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
+import { OrderInputError, readInvoice, readJobSpecifications, readNonnegativeInteger, readOrder, readProductTypes, validDimensions, type Job, type ProductType } from "@/lib/orders";
 import { isUsername } from "@/lib/password";
 import { deletePickupFiles, queuePickupFileDeletion } from "@/lib/production-files";
-import { recordPaymentChange } from "@/lib/transaction-recap";
+import { paymentChanges } from "@/lib/transaction-recap";
+import { catalogProduct, goesToPrint } from "@/lib/catalog";
 
 type FieldValues = Record<string, string | number | null>;
 type HistoryContext = { actorId: number; orderId: number; jobId?: string; reason?: string; at: number };
@@ -40,15 +41,28 @@ function readCorrection(job: Job, form: FormData, products: ProductType[], bille
     throw new OrderInputError(`Subjenis tidak sesuai untuk ${job.id}.`);
   }
 
-  const width = Number(formText(field("width")));
-  const height = Number(formText(field("height")));
-  const unit = formText(field("unit"));
+  const typeChanged = type.id !== job.productTypeId;
+  const config = catalogProduct(type.catalogKey);
+  const hasDimensions = typeChanged ? !config || config.dimensions === "standard" : job.hasDimensions === 1;
+  const width = hasDimensions ? Number(formText(field("width"))) : 1;
+  const height = hasDimensions ? Number(formText(field("height"))) : 1;
+  const unit = hasDimensions ? formText(field("unit")) : "cm";
   const quantity = readNonnegativeInteger(field("quantity"));
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || !unit || unit.length > 12 || !quantity) {
+  const notes = field("notes") === null ? job.notes : formText(field("notes"));
+  if (!validDimensions(width, height, unit) || !quantity) {
     throw new OrderInputError(`Periksa ukuran, satuan, dan jumlah untuk ${job.id}.`);
   }
+  if (notes.length > 1000) throw new OrderInputError("Catatan maksimal 1000 karakter.");
+  const rawSpecifications = formText(field("specifications"));
+  let submitted: unknown;
+  if (rawSpecifications) {
+    try { submitted = JSON.parse(rawSpecifications); } catch { throw new OrderInputError("Spesifikasi item tidak valid."); }
+  }
+  const specifications = typeChanged || rawSpecifications ? readJobSpecifications(type.catalogKey, submitted) : job.specifications;
+  const direct = type.requiresDesign === 0 || goesToPrint(specifications.values ?? {});
 
-  const status = formText(field("status"));
+  const requestedStatus = formText(field("status"));
+  const status = direct && !job.directToPrint && requestedStatus === "desain" ? "cetak" : requestedStatus;
   if (!Object.hasOwn(PRODUCTION_STATUS, status)) throw new OrderInputError(`Status produksi tidak valid untuk ${job.id}.`);
   const designer = formText(field("designer")).toLowerCase();
   const operator = formText(field("operator"));
@@ -58,7 +72,8 @@ function readCorrection(job: Job, form: FormData, products: ProductType[], bille
   const price = billed ? readNonnegativeInteger(field("price")) : null;
   if (billed && price === null) throw new OrderInputError(`Isi harga satuan untuk ${job.id}.`);
 
-  return { job, type, option, width, height, unit, quantity, status: status as ProductionStatus, designer, operator: operator || null, price };
+  return { job, type, option, width, height, unit, quantity, notes, specifications, hasDimensions, direct,
+    status: status as ProductionStatus, designer, operator, price };
 }
 
 function readCorrectedPayment(form: FormData, total: number, previous: PaymentStatus) {
@@ -73,6 +88,7 @@ function readCorrectedPayment(form: FormData, total: number, previous: PaymentSt
   let status: PaymentStatus = "belum_bayar";
   if (paid > 0) status = paid === total ? "dibayar" : "dp";
   if (total === 0 && previous === "dibayar") status = "dibayar";
+  if (form.get("bonSpesial") === "on" && (paid < total || total === 0)) status = "bon_spesial";
   return { total, paid, method: (method || null) as PaymentMethod | null, status };
 }
 
@@ -101,10 +117,10 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
     for (const line of lines) {
       const { job, status, type } = line;
       const movesToPrint = status === "cetak" && (status !== job.productionStatus || type.id !== job.productTypeId);
-      if (movesToPrint && type.requiresDesign && !isApproved(paymentStatus)) {
+      if (movesToPrint && !line.direct && !isApproved(paymentStatus)) {
         throw new OrderInputError(`Catat DP atau pelunasan sebelum memindahkan ${job.id} ke antrean cetak.`);
       }
-      if (status === "diambil" && status !== job.productionStatus && paymentStatus !== "dibayar" && !reason) {
+      if (status === "diambil" && status !== job.productionStatus && !isSettled(paymentStatus) && !reason) {
         throw new OrderInputError(`Isi alasan pengambilan tanpa pelunasan untuk ${job.id}.`);
       }
     }
@@ -113,13 +129,15 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
     const context = { actorId, orderId, reason: reason || undefined, at };
     let changed = await logCorrection(db, context, { customerName: order.customerName, phoneNumber: order.phoneNumber }, { customerName, phoneNumber });
     const updateJob = `UPDATE jobs SET product_type_id = ?, product_option_id = ?, width = ?, height = ?,
-      dimension_unit = ?, quantity = ?, production_status = ?, designer_username = ?, printed_by = ?, printed_at = ?, updated_at = ?
+      dimension_unit = ?, quantity = ?, production_status = ?, designer_username = ?, printed_by = ?, printed_at = ?, updated_at = ?,
+      has_dimensions = ?, direct_to_print = ?, notes = ?, specifications = ?
       WHERE id = ?`;
     const upsertPrice = `INSERT INTO invoice_items (job_id, order_id, unit_price) VALUES (?,?,?)
       ON CONFLICT(job_id) DO UPDATE SET unit_price = excluded.unit_price`;
 
     for (const line of lines) {
-      const { job, type, option, width, height, unit, quantity, status, designer, operator, price } = line;
+      const { job, type, option, width, height, unit, quantity, status, designer, price, notes, specifications, hasDimensions, direct } = line;
+      const operator = line.operator || null;
       const oldPrice = billing?.prices.get(job.id) ?? null;
       const statusChanged = status !== job.productionStatus;
       const printedAt = operator ? job.printedAt ?? at : null;
@@ -127,16 +145,17 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
       const detailChanged = await logCorrection(db, jobContext, {
         product: job.product, option: job.option, width: job.width, height: job.height, unit: job.unit, quantity: job.quantity,
         designer: job.designerUsername, operator: job.printedBy, printedAt: job.printedAt, price: oldPrice,
+        notes: job.notes, specifications: JSON.stringify(job.specifications),
       }, {
         product: type.name, option: option?.name ?? null, width, height, unit, quantity,
-        designer, operator, printedAt, price,
+        designer, operator, printedAt, price, notes, specifications: JSON.stringify(specifications),
       });
       if (statusChanged) {
         await recordHistory(db, { ...jobContext, type: "production_status", from: job.productionStatus, to: status });
       }
       if (statusChanged || detailChanged) {
         await db.run(updateJob, type.id, option?.id ?? null, width, height, unit, quantity, status, designer, operator, printedAt,
-          Math.max(at, job.updatedAt + 1), job.id);
+          Math.max(at, job.updatedAt + 1), hasDimensions ? 1 : 0, direct ? 1 : 0, notes, JSON.stringify(specifications), job.id);
         changed = true;
       }
       if (statusChanged && status === "diambil") await queuePickupFileDeletion(db, job.id, at);
@@ -151,11 +170,11 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
         await recordHistory(db, { ...context, type: "payment_status", from: invoice.paymentStatus, to: payment.status });
       }
       if (statusChanged || detailChanged) {
-        await db.run("UPDATE invoices SET total_amount = ?, paid_amount = ?, payment_method = ?, payment_status = ?, updated_at = ? WHERE order_id = ?",
-          payment.total, payment.paid, payment.method, payment.status, at, orderId);
-        await recordPaymentChange(db, {
+        await db.run("UPDATE invoices SET total_amount = ?, paid_amount = ?, payment_method = ?, payment_status = ?, bon_spesial = ?, updated_at = ? WHERE order_id = ?",
+          payment.total, payment.paid, payment.method, cashStatus(payment.status, payment.paid), Number(payment.status === "bon_spesial"), at, orderId);
+        await db.batch(paymentChanges({
           invoiceId: invoice.id, actorId, amount: payment.paid - invoice.paid, method: payment.method, at, adjustment: true,
-        });
+        }));
         changed = true;
       }
     }

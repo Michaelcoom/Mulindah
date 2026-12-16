@@ -26,7 +26,7 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   const cookie = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!cookie || !/^[a-f0-9]{64}$/.test(cookie)) return null;
 
-  const user = await (await getDatabase()).get(`SELECT u.id, u.username, u.role
+  const user = await (await getDatabase()).get(`SELECT u.id, u.username, COALESCE(u.role_override, u.role) AS role
     FROM sessions AS s JOIN users AS u ON u.id = s.user_id
     WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`, hashToken(cookie), Date.now()) as SessionUser | undefined;
 
@@ -53,11 +53,15 @@ export async function startSession(userId: number, passwordHash: string): Promis
   const db = await getDatabase();
 
   const role = await db.transaction(async (db) => {
-    const currentRole = await db.value("SELECT role FROM users WHERE id = ? AND active = 1 AND password_hash = ?", userId, passwordHash) as Role | undefined;
+    const currentRole = await db.value<Role>(
+      "SELECT COALESCE(role_override, role) FROM users WHERE id = ? AND active = 1 AND password_hash = ?", userId, passwordHash,
+    );
     if (!currentRole) return null;
-    await db.run("DELETE FROM sessions WHERE expires_at <= ?", now);
-    if (previous) await db.run("DELETE FROM sessions WHERE token_hash = ?", hashToken(previous));
-    await db.run("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)", hashToken(token), userId, now + SESSION_SECONDS * 1000);
+    await db.batch([
+      { sql: "DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?", args: [now, previous ? hashToken(previous) : null] },
+      { sql: "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+        args: [hashToken(token), userId, now + SESSION_SECONDS * 1000] },
+    ]);
     return currentRole;
   });
 

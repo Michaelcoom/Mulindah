@@ -14,12 +14,10 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
   await requireRole("admin");
   const id = readNonnegativeInteger((await params).id);
   if (!id) notFound();
-  const result = await readOrder(id);
+  const [result, billing, products] = await Promise.all([readOrder(id), readInvoice(id), readProductTypes(true)]);
   if (!result) notFound();
   const { order, jobs } = result;
-  const billing = await readInvoice(id);
   const invoice = billing?.invoice;
-  const products = await readProductTypes(true);
 
   return (
     <>
@@ -37,15 +35,13 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
           <fieldset key={job.id} className="panel min-w-0 gap-3 p-4 sm:p-5" aria-label={job.id}>
             <h2 className="mb-3 text-lg font-bold">{job.id}</h2>
             <input type="hidden" name={`${job.id}:revision`} value={job.updatedAt} />
-            <div className="grid gap-3 sm:grid-cols-2">
-              <ProductFields jobId={job.id} productId={job.productTypeId} optionId={job.optionId} products={products}
-                key={`${job.productTypeId}-${job.optionId}`} />
-            </div>
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <NumberField name={`${job.id}:width`} label="Lebar" value={job.width} step="any" />
-              <NumberField name={`${job.id}:height`} label="Tinggi" value={job.height} step="any" />
-              <TextField name={`${job.id}:unit`} label="Satuan" value={job.unit} max={12} />
+            <ProductFields key={job.updatedAt} job={job} products={products} />
+            <div className="mt-3 grid gap-3 sm:grid-cols-[10rem_1fr]">
               <NumberField name={`${job.id}:quantity`} label="Jumlah" value={job.quantity} min={1} />
+              <label className="grid gap-1.5 text-sm font-semibold">
+                Catatan
+                <textarea key={job.notes} name={`${job.id}:notes`} className="field-control" rows={2} maxLength={1000} defaultValue={job.notes} />
+              </label>
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <label className="grid gap-1.5 text-sm font-semibold">
@@ -64,6 +60,10 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
           <section aria-labelledby="correction-invoice" className="panel grid gap-3 p-4 sm:p-5">
             <h2 id="correction-invoice" className="text-lg font-bold">Nota {invoice.id}</h2>
             <p className="text-sm text-muted">Total tersimpan {formatRupiah(invoice.total)}. Total dan status pembayaran dihitung saat disimpan.</p>
+            <label className="flex items-center gap-2 text-sm font-semibold">
+              <input type="checkbox" name="bonSpesial" defaultChecked={invoice.paymentStatus === "bon_spesial"} />
+              Bon Spesial untuk sisa nota
+            </label>
             <input type="hidden" name="invoiceRevision" value={invoice.updatedAt} />
             <div className="grid gap-3 sm:grid-cols-2">
               <NumberField name="paid" label="Jumlah dibayar (Rp)" value={invoice.paid} />

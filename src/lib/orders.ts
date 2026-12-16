@@ -1,16 +1,19 @@
 import "server-only";
 
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
-import { insertHistory, recordHistory } from "@/lib/history";
-import { PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
-import { recordPaymentChange } from "@/lib/transaction-recap";
+import { insertHistory } from "@/lib/history";
+import { cashStatus, PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
+import { paymentChanges } from "@/lib/transaction-recap";
 import type { SessionUser } from "@/lib/auth";
+import { catalogProduct, choiceOptions, fieldVisible, goesToPrint, PHOTO_KEY, PRINT_POSITIONS, SASH_KEY, SASH_SLOTS,
+  type CatalogValues, type JobSpecifications, type PrintSize } from "@/lib/catalog";
 
 export type ProductType = {
   id: number;
   name: string;
   requiresDesign: 0 | 1;
   active: 0 | 1;
+  catalogKey: string | null;
   options: { id: number; name: string; active: 0 | 1 }[];
 };
 
@@ -21,6 +24,8 @@ export type WorkItem = {
   height: number;
   unit: string;
   quantity: number;
+  notes: string;
+  specifications: unknown;
 };
 
 type OrderSummary = {
@@ -31,18 +36,23 @@ type OrderSummary = {
   paymentStatus: PaymentStatus | null;
 };
 
-type Order = OrderSummary & { phoneNumber: string; updatedAt: number };
+type Order = OrderSummary & { phoneNumber: string; updatedAt: number; createdBy: number };
 
 export type Job = {
   id: string;
   product: string;
   productTypeId: number;
+  catalogKey: string | null;
   option: string | null;
   optionId: number | null;
   width: number;
   height: number;
   unit: string;
   quantity: number;
+  hasDimensions: 0 | 1;
+  directToPrint: 0 | 1;
+  notes: string;
+  specifications: JobSpecifications;
   productionStatus: ProductionStatus;
   requiresDesign: 0 | 1;
   designerUsername: string;
@@ -68,26 +78,34 @@ export class OrderInputError extends Error {}
 export async function readProductTypes(includeInactive = false, transaction?: DatabaseQueries): Promise<ProductType[]> {
   const db = transaction ?? await getDatabase();
   const all = includeInactive ? 1 : 0;
-  const types = await db.all("SELECT id, name, active, requires_design AS requiresDesign FROM product_types WHERE ? OR active = 1 ORDER BY id", all) as Omit<ProductType, "options">[];
-  const options = await db.all("SELECT id, name, active, product_type_id AS typeId FROM product_options WHERE ? OR active = 1 ORDER BY name", all) as (ProductType["options"][number] & { typeId: number })[];
-
-  return types.map((type) => ({
-    ...type,
-    options: options.filter((option) => option.typeId === type.id).map(({ id, name, active }) => ({ id, name, active })),
-  }));
+  const rows = await db.all<Omit<ProductType, "options"> & { optionId: number | null; optionName: string; optionActive: 0 | 1 }>(
+    `SELECT p.id, p.name, p.active, p.catalog_key AS catalogKey, p.requires_design AS requiresDesign,
+      opt.id AS optionId, opt.name AS optionName, opt.active AS optionActive
+    FROM product_types p LEFT JOIN product_options opt ON opt.product_type_id = p.id AND (? OR opt.active = 1)
+    WHERE ? OR p.active = 1 ORDER BY p.id, opt.name`, all, all);
+  const types = new Map<number, ProductType>();
+  for (const { optionId, optionName, optionActive, ...row } of rows) {
+    if (!types.has(row.id)) types.set(row.id, { ...row, options: [] });
+    if (optionId !== null) types.get(row.id)!.options.push({ id: optionId, name: optionName, active: optionActive });
+  }
+  return [...types.values()];
 }
 
-export async function listOrders(query: string, page: number) {
+export async function listOrders(query: string, page: number, photographerId: number | null = null) {
   const pageSize = 25;
   const rows = await (await getDatabase()).all(`SELECT o.id, o.customer_name AS customerName, o.created_at AS createdAt,
-      i.id AS invoiceId, i.payment_status AS paymentStatus,
+      i.id AS invoiceId, i.effective_status AS paymentStatus,
       (SELECT COUNT(*) FROM jobs j WHERE j.order_id = o.id) AS jobCount,
       (SELECT id FROM jobs j WHERE j.order_id = o.id ORDER BY j.id LIMIT 1) AS firstJob
-    FROM orders o LEFT JOIN invoices i ON i.order_id = o.id
-    WHERE ? = '' OR instr(lower(o.customer_name), lower(?)) > 0
+    FROM orders o LEFT JOIN invoice_status i ON i.order_id = o.id
+    WHERE (? IS NULL OR (o.created_by = ? AND NOT EXISTS (
+      SELECT 1 FROM jobs j JOIN product_types p ON p.id = j.product_type_id
+      WHERE j.order_id = o.id AND p.catalog_key IS NOT 'foto'
+    ))) AND (? = '' OR instr(lower(o.customer_name), lower(?)) > 0
       OR instr(lower(i.id), lower(?)) > 0
-      OR EXISTS (SELECT 1 FROM jobs j WHERE j.order_id = o.id AND instr(lower(j.id), lower(?)) > 0)
-    ORDER BY o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`, query, query, query, query, pageSize + 1, (page - 1) * pageSize) as
+      OR EXISTS (SELECT 1 FROM jobs j WHERE j.order_id = o.id AND instr(lower(j.id), lower(?)) > 0))
+    ORDER BY o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`, photographerId, photographerId, query, query, query, query,
+    pageSize + 1, (page - 1) * pageSize) as
     (OrderSummary & { jobCount: number; firstJob: string | null })[];
 
   return { orders: rows.slice(0, pageSize), hasNext: rows.length > pageSize };
@@ -95,30 +113,111 @@ export async function listOrders(query: string, page: number) {
 
 export async function readOrder(id: number, transaction?: DatabaseQueries): Promise<{ order: Order; jobs: Job[] } | null> {
   const db = transaction ?? await getDatabase();
-  const order = await db.get(`SELECT o.id, o.customer_name AS customerName, o.phone_number AS phoneNumber, o.created_at AS createdAt, o.updated_at AS updatedAt,
-      i.id AS invoiceId, i.payment_status AS paymentStatus
-    FROM orders o LEFT JOIN invoices i ON i.order_id = o.id WHERE o.id = ?`, id) as Order | undefined;
-  if (!order) return null;
-
-  const jobs = await db.all(`SELECT j.id, p.name AS product, j.product_type_id AS productTypeId, opt.name AS "option",
+  type JobRow = Omit<Job, "specifications"> & { specifications: string };
+  const rows = await db.all<JobRow & Omit<Order, "id" | "updatedAt"> & { orderUpdatedAt: number }>(`
+    SELECT o.customer_name AS customerName, o.phone_number AS phoneNumber, o.created_at AS createdAt,
+      o.updated_at AS orderUpdatedAt, o.created_by AS createdBy, i.id AS invoiceId, i.effective_status AS paymentStatus,
+      j.id, p.name AS product, j.product_type_id AS productTypeId, opt.name AS "option", p.catalog_key AS catalogKey,
       j.product_option_id AS optionId, j.width, j.height,
-      j.dimension_unit AS unit, j.quantity, j.production_status AS productionStatus, p.requires_design AS requiresDesign,
+      j.dimension_unit AS unit, j.quantity, j.production_status AS productionStatus,
+      CASE WHEN j.direct_to_print = 1 THEN 0 ELSE p.requires_design END AS requiresDesign,
+      j.has_dimensions AS hasDimensions, j.direct_to_print AS directToPrint, j.notes, j.specifications,
       j.designer_username AS designerUsername, j.printed_by AS printedBy, j.printed_at AS printedAt, j.updated_at AS updatedAt
-    FROM jobs j JOIN product_types p ON p.id = j.product_type_id
+    FROM orders o LEFT JOIN invoice_status i ON i.order_id = o.id
+    LEFT JOIN jobs j ON j.order_id = o.id
+    LEFT JOIN product_types p ON p.id = j.product_type_id
     LEFT JOIN product_options opt ON opt.id = j.product_option_id
-    WHERE j.order_id = ? ORDER BY j.rowid`, id) as Job[];
+    WHERE o.id = ? ORDER BY j.rowid`, id);
+  if (!rows.length) return null;
+  const { customerName, phoneNumber, createdAt, orderUpdatedAt, createdBy, invoiceId, paymentStatus } = rows[0];
+  const order = { id, customerName, phoneNumber, createdAt, updatedAt: orderUpdatedAt, createdBy, invoiceId, paymentStatus };
+  const jobs = rows.flatMap(({ customerName, phoneNumber, createdAt, orderUpdatedAt, createdBy, invoiceId, paymentStatus, ...job }) =>
+    job.id === null ? [] : [{ ...job, specifications: JSON.parse(job.specifications) as JobSpecifications }]);
   return { order, jobs };
+}
+
+export function canSelectProduct(user: SessionUser, product: ProductType) {
+  return user.role === "photographer" ? product.catalogKey === PHOTO_KEY : user.role === "designer" && product.catalogKey !== PHOTO_KEY;
+}
+
+function objectValue(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function readSpecText(value: unknown, label: string, maximum = 160) {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (text.length > maximum) throw new OrderInputError(`${label} maksimal ${maximum} karakter.`);
+  return text;
+}
+
+export function validDimensions(width: number, height: number, unit: string) {
+  return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 && Boolean(unit) && unit.length <= 12;
+}
+
+export function readJobSpecifications(catalogKey: string | null, raw: unknown): JobSpecifications {
+  const config = catalogProduct(catalogKey);
+  if (!config) return {};
+  const submitted = objectValue(raw);
+  const inputs = objectValue(submitted.values);
+  const values: CatalogValues = {};
+  const details: NonNullable<JobSpecifications["details"]> = [];
+  for (const field of config.fields ?? []) {
+    if (!fieldVisible(field, values)) continue;
+    const entry = inputs[field.key];
+    let value: string | boolean;
+    if (field.kind === "choice") {
+      const options = choiceOptions(field, values);
+      if (options.length === 0) continue;
+      const selected = readSpecText(entry, field.label) || (options.length === 1 ? options[0] : "");
+      if (!options.includes(selected)) throw new OrderInputError(`Pilih ${field.label.toLowerCase()} yang tersedia.`);
+      value = selected;
+    } else if (field.kind === "check") {
+      value = entry === true;
+    } else {
+      value = readSpecText(entry, field.label);
+      if (field.kind === "integer" && value && !readNonnegativeInteger(value)) {
+        throw new OrderInputError(`${field.label} harus bilangan bulat positif.`);
+      }
+      if (!value) continue;
+    }
+    values[field.key] = value;
+    details.push({ label: field.label, value: typeof value === "boolean" ? (value ? "Ya" : "Tidak") : value });
+  }
+  const result: JobSpecifications = { values, details };
+  if (catalogKey === SASH_KEY) {
+    const slots = objectValue(submitted.sash);
+    result.sash = Object.fromEntries(SASH_SLOTS.map((slot) => [slot, readSpecText(slots[slot], `Selempang ${slot}`)]));
+  }
+  if (config.dimensions === "positions") {
+    const sizes = Array.isArray(submitted.sizes) ? submitted.sizes as unknown[] : [];
+    if (sizes.length > 100) throw new OrderInputError("Maksimal 100 ukuran sablon per item.");
+    result.sizes = sizes.flatMap((rawSize): PrintSize[] => {
+      const size = objectValue(rawSize);
+      const position = PRINT_POSITIONS.find((value) => value === size.position);
+      const width = readSpecText(size.width, "Lebar sablon");
+      const height = readSpecText(size.height, "Panjang sablon");
+      if (!width && !height) return [];
+      const unit = readSpecText(size.unit, "Satuan sablon", 12);
+      if (!position || !validDimensions(Number(width), Number(height), unit)) {
+        throw new OrderInputError("Isi panjang, lebar, dan satuan untuk setiap ukuran sablon.");
+      }
+      return [{ position, width, height, unit }];
+    });
+  }
+  return result;
 }
 
 export async function readInvoice(orderId: number, transaction?: DatabaseQueries) {
   const db = transaction ?? await getDatabase();
-  const invoice = await db.get(`SELECT id, payment_status AS paymentStatus, payment_method AS paymentMethod,
-      total_amount AS total, paid_amount AS paid, created_at AS createdAt, updated_at AS updatedAt
-    FROM invoices WHERE order_id = ?`, orderId) as Invoice | undefined;
-  if (!invoice) return null;
-
-  const entries = await db.all("SELECT job_id AS jobId, unit_price AS price FROM invoice_items WHERE order_id = ?", orderId) as { jobId: string; price: number }[];
-  return { invoice, prices: new Map(entries.map(({ jobId, price }) => [jobId, price])) };
+  const rows = await db.all<Invoice & { jobId: string | null; price: number }>(`SELECT i.id,
+      i.effective_status AS paymentStatus, i.payment_method AS paymentMethod, i.total_amount AS total,
+      i.paid_amount AS paid, i.created_at AS createdAt, i.updated_at AS updatedAt, item.job_id AS jobId, item.unit_price AS price
+    FROM invoice_status i LEFT JOIN invoice_items item ON item.order_id = i.order_id WHERE i.order_id = ?`, orderId);
+  if (!rows.length) return null;
+  const { jobId, price, ...invoice } = rows[0];
+  const prices = new Map<string, number>();
+  for (const row of rows) if (row.jobId !== null) prices.set(row.jobId, row.price);
+  return { invoice, prices };
 }
 
 export async function createOrder(user: SessionUser, customerName: string, phoneNumber: string, key: string, items: WorkItem[]) {
@@ -133,22 +232,29 @@ export async function createOrder(user: SessionUser, customerName: string, phone
     const orderId = Number(insert.lastInsertRowid);
     const products = new Map((await readProductTypes(false, db)).map((product) => [product.id, product]));
     const insertJob = `INSERT INTO jobs (id, order_id, product_type_id, product_option_id, width, height,
-      dimension_unit, quantity, production_status, designer_username, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+      dimension_unit, quantity, production_status, designer_username, created_at, updated_at, has_dimensions, direct_to_print, notes, specifications)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
     const jobStatements = items.flatMap((item, index) => {
       const sequence = String(index + 1).padStart(3, "0");
       const jobId = `SK-${formatOrderNumber(orderId)}-${sequence}`;
       const product = products.get(item.productTypeId);
-      if (!product) throw new OrderInputError(`Jenis pada item ${index + 1} sudah tidak tersedia.`);
+      if (!product || !canSelectProduct(user, product)) throw new OrderInputError(`Jenis pada item ${index + 1} tidak tersedia untuk akun ini.`);
       if (item.optionId !== null && !product.options.some((option) => option.id === item.optionId)) {
         throw new OrderInputError(`Subjenis pada item ${index + 1} tidak tersedia untuk jenis tersebut.`);
       }
 
-      const status = product.requiresDesign === 0 ? "cetak" : "desain";
+      const hasDimensions = !product.catalogKey || catalogProduct(product.catalogKey)?.dimensions === "standard";
+      if (hasDimensions && !validDimensions(item.width, item.height, item.unit)) {
+        throw new OrderInputError(`Isi panjang, lebar, dan satuan untuk item ${index + 1}.`);
+      }
+      const specifications = readJobSpecifications(product.catalogKey, item.specifications);
+      const direct = product.requiresDesign === 0 || goesToPrint(specifications.values ?? {});
+      const status = direct ? "cetak" : "desain";
       return [
-        { sql: insertJob, args: [jobId, orderId, item.productTypeId, item.optionId, item.width, item.height, item.unit,
-          item.quantity, status, user.username, now, now] },
+        { sql: insertJob, args: [jobId, orderId, item.productTypeId, item.optionId,
+          hasDimensions ? item.width : 1, hasDimensions ? item.height : 1, hasDimensions ? item.unit : "cm",
+          item.quantity, status, user.username, now, now, hasDimensions ? 1 : 0, direct ? 1 : 0, item.notes, JSON.stringify(specifications)] },
         insertHistory({ actorId: user.id, orderId, jobId, type: "production_status", to: status, at: now }),
       ];
     });
@@ -168,7 +274,7 @@ export function readNonnegativeInteger(value: FormDataEntryValue | null): number
   return Number.isSafeInteger(number) ? number : null;
 }
 
-function readPayment(form: FormData, total: number): Payment {
+function readPayment(form: FormData, total: number, current?: Pick<Invoice, "paid" | "paymentMethod">): Payment {
   const status = form.get("paymentStatus");
   const method = form.get("paymentMethod") || null;
   if (typeof status !== "string" || !Object.hasOwn(PAYMENT_STATUS, status)) {
@@ -178,6 +284,11 @@ function readPayment(form: FormData, total: number): Payment {
     throw new OrderInputError("Jenis pembayaran tidak valid.");
   }
 
+  if (status === "bon_spesial") {
+    // A previous deposit is real income. Keep it when the balance goes on account.
+    const paid = current && current.paid < total ? current.paid : 0;
+    return { status, paid, method: paid ? current!.paymentMethod : null };
+  }
   const paid = status === "dibayar" ? total : status === "dp" ? readNonnegativeInteger(form.get("paidAmount")) : 0;
   if (paid === null || (status === "dp" && (paid === 0 || paid >= total))) {
     throw new OrderInputError("Uang muka harus lebih dari Rp0 dan kurang dari total nota.");
@@ -190,10 +301,9 @@ function readPayment(form: FormData, total: number): Payment {
 export async function createInvoice(user: SessionUser, orderId: number, form: FormData) {
   const db = await getDatabase();
   await db.transaction(async (db) => {
-    if (await db.get("SELECT 1 FROM invoices WHERE order_id = ?", orderId)) {
-      throw new OrderInputError("Nota sudah dibuat. Muat ulang halaman untuk melihatnya.");
-    }
-    const jobs = await db.all("SELECT id, quantity FROM jobs WHERE order_id = ? ORDER BY id", orderId) as Pick<Job, "id" | "quantity">[];
+    const jobs = await db.all<Pick<Job, "id" | "quantity"> & { billed: string | null }>(
+      "SELECT j.id, j.quantity, i.id AS billed FROM jobs j LEFT JOIN invoices i ON i.order_id = j.order_id WHERE j.order_id = ? ORDER BY j.id", orderId);
+    if (jobs[0]?.billed) throw new OrderInputError("Nota sudah dibuat. Muat ulang halaman untuk melihatnya.");
     if (!jobs.length) throw new OrderInputError("Pesanan belum memiliki surat kerja.");
 
     const items = jobs.map((job) => {
@@ -206,16 +316,21 @@ export async function createInvoice(user: SessionUser, orderId: number, form: Fo
     const payment = readPayment(form, total);
     const now = Date.now();
     const invoiceId = `NOTA-${formatOrderNumber(orderId)}`;
-    await db.run(`INSERT INTO invoices (id, order_id, payment_method, payment_status, total_amount, paid_amount, created_by,
-      created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, invoiceId, orderId, payment.method, payment.status, total, payment.paid, user.id, now, now);
-
-    await db.batch(items.map((item) => ({
-      sql: "INSERT INTO invoice_items (job_id, order_id, unit_price) VALUES (?, ?, ?)",
-      args: [item.id, orderId, item.price],
-    })));
-    await db.run("UPDATE orders SET updated_at = ? WHERE id = ?", now, orderId);
-    await recordPaymentChange(db, { invoiceId, actorId: user.id, amount: payment.paid, method: payment.method, at: now });
-    await recordHistory(db, { actorId: user.id, orderId, type: "payment_status", to: payment.status, at: now });
+    await db.batch([
+      {
+        sql: `INSERT INTO invoices (id, order_id, payment_method, payment_status, total_amount, paid_amount, created_by,
+          created_at, updated_at, bon_spesial) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [invoiceId, orderId, payment.method, cashStatus(payment.status, payment.paid), total, payment.paid,
+          user.id, now, now, Number(payment.status === "bon_spesial")],
+      },
+      ...items.map((item) => ({
+        sql: "INSERT INTO invoice_items (job_id, order_id, unit_price) VALUES (?, ?, ?)",
+        args: [item.id, orderId, item.price],
+      })),
+      { sql: "UPDATE orders SET updated_at = ? WHERE id = ?", args: [now, orderId] },
+      ...paymentChanges({ invoiceId, actorId: user.id, amount: payment.paid, method: payment.method, at: now }),
+      insertHistory({ actorId: user.id, orderId, type: "payment_status", to: payment.status, at: now }),
+    ]);
   });
 }
 
@@ -223,24 +338,26 @@ export async function updatePayment(user: SessionUser, orderId: number, form: Fo
   const db = await getDatabase();
   await db.transaction(async (db) => {
     const current = await db.get<Pick<Invoice, "id" | "paymentStatus" | "paymentMethod" | "total" | "paid" | "updatedAt">>(`
-      SELECT id, payment_status AS paymentStatus, payment_method AS paymentMethod, total_amount AS total,
-        paid_amount AS paid, updated_at AS updatedAt FROM invoices WHERE order_id = ?`, orderId);
+      SELECT id, effective_status AS paymentStatus, payment_method AS paymentMethod, total_amount AS total,
+        paid_amount AS paid, updated_at AS updatedAt FROM invoice_status WHERE order_id = ?`, orderId);
     if (!current) throw new OrderInputError("Buat nota sebelum memperbarui pembayaran.");
     if (readNonnegativeInteger(form.get("revision")) !== current.updatedAt) {
       throw new OrderInputError("Pembayaran sudah diperbarui. Muat ulang halaman untuk melihat data terkini.");
     }
-    const payment = readPayment(form, current.total);
+    const payment = readPayment(form, current.total, current);
     if (payment.status === current.paymentStatus && payment.method === current.paymentMethod && payment.paid === current.paid) return;
 
     const now = Math.max(Date.now(), current.updatedAt + 1);
-    await db.run(`UPDATE invoices SET payment_status = ?, payment_method = ?, paid_amount = ?, updated_at = ? WHERE order_id = ?`,
-      payment.status, payment.method, payment.paid, now, orderId);
-    await db.run("UPDATE orders SET updated_at = ? WHERE id = ?", now, orderId);
-    await recordPaymentChange(db, {
-      invoiceId: current.id, actorId: user.id, amount: payment.paid - current.paid, method: payment.method, at: now,
-    });
-    if (payment.status !== current.paymentStatus) {
-      await recordHistory(db, { actorId: user.id, orderId, type: "payment_status", from: current.paymentStatus, to: payment.status, at: now });
-    }
+    await db.batch([
+      {
+        sql: "UPDATE invoices SET payment_status = ?, payment_method = ?, paid_amount = ?, bon_spesial = ?, updated_at = ? WHERE order_id = ?",
+        args: [cashStatus(payment.status, payment.paid), payment.method, payment.paid, Number(payment.status === "bon_spesial"), now, orderId],
+      },
+      { sql: "UPDATE orders SET updated_at = ? WHERE id = ?", args: [now, orderId] },
+      ...paymentChanges({ invoiceId: current.id, actorId: user.id, amount: payment.paid - current.paid, method: payment.method, at: now }),
+      ...(payment.status === current.paymentStatus ? [] : [
+        insertHistory({ actorId: user.id, orderId, type: "payment_status", from: current.paymentStatus, to: payment.status, at: now }),
+      ]),
+    ]);
   });
 }
