@@ -296,6 +296,19 @@ select.field-control {
   text-align: right;
 }
 
+.receipt-sash-row {
+  grid-template-columns: 1.25em minmax(0, 1fr);
+  gap: 1mm;
+}
+
+.receipt-sash-row dt {
+  font-weight: 700;
+}
+
+.receipt-sash-row > :last-child {
+  text-align: left;
+}
+
 .receipt-items li {
   break-inside: avoid;
 }

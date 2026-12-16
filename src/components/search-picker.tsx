@@ -8,6 +8,27 @@ function searchText(value: string) {
   return value.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
+function searchOptions(options: readonly SearchOption[], term: string) {
+  if (!term) return { matches: options, showGroups: true };
+
+  const exact: SearchOption[] = [];
+  const prefixes: SearchOption[] = [];
+  const partial: SearchOption[] = [];
+  for (const option of options) {
+    const name = searchText(option.label);
+    if (name === term) exact.push(option);
+    else if (name.startsWith(term)) prefixes.push(option);
+    else if (name.includes(term)) partial.push(option);
+  }
+  const matches = [...exact, ...prefixes, ...partial];
+  if (matches.length) return { matches, showGroups: false };
+
+  return {
+    matches: options.filter((option) => option.group && searchText(option.group).includes(term)),
+    showGroups: true,
+  };
+}
+
 export function SearchPicker({ label, options, value, onChange, required }: {
   label: string; options: readonly SearchOption[]; value: string; onChange: (value: string) => void; required?: boolean;
 }) {
@@ -17,7 +38,8 @@ export function SearchPicker({ label, options, value, onChange, required }: {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const selected = options.find((option) => option.value === value);
-  const matches = options.filter((option) => searchText(option.label + " " + (option.group ?? "")).includes(searchText(query)));
+  const term = searchText(query);
+  const { matches, showGroups } = searchOptions(options, term);
   const active = Math.min(index, matches.length - 1);
 
   function choose(option: SearchOption) {
@@ -82,11 +104,11 @@ export function SearchPicker({ label, options, value, onChange, required }: {
           }}>▾</button>
       </div>
       {open && (
-        <div className="absolute inset-x-0 top-full z-30 mt-1 max-h-64 overflow-auto overscroll-contain rounded-lg border border-line bg-paper p-1 shadow-lg">
+        <div key={term} className="absolute inset-x-0 top-full z-30 mt-1 max-h-64 overflow-auto overscroll-contain rounded-lg border border-line bg-paper p-1 shadow-lg">
           <ul id={`${id}-options`} role="listbox" aria-label={label}>
             {matches.map((option, optionIndex) => (
               <li key={option.value} role="presentation">
-                {option.group && matches[optionIndex - 1]?.group !== option.group && (
+                {showGroups && option.group && matches[optionIndex - 1]?.group !== option.group && (
                   <p className="px-2.5 pt-2 pb-1 text-xs font-bold text-muted">{option.group}</p>
                 )}
                 <button type="button" role="option" id={`${id}-option-${optionIndex}`} aria-selected={option.value === value}

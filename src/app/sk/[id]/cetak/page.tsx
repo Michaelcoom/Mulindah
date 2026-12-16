@@ -44,7 +44,15 @@ export default async function PrintJobPage({ params, searchParams }: {
       <dl className="receipt-section">
         <ReceiptRow label="Jenis"><strong>{job.product}{job.option && ` · ${job.option}`}</strong></ReceiptRow>
         <ReceiptRow label="Jumlah">{job.quantity}</ReceiptRow>
-        {jobSpecificationRows(job).map(({ label, value }, index) => <ReceiptRow key={`${label}-${index}`} label={label}>{value}</ReceiptRow>)}
+        {jobSpecificationRows(job).map(({ label, value, sashSlot }, index) => {
+          if (!sashSlot) return <ReceiptRow key={`${label}-${index}`} label={label}>{value}</ReceiptRow>;
+          return (
+            <div key={sashSlot} className="receipt-row receipt-sash-row">
+              <dt>{sashSlot}</dt>
+              <dd>{value}</dd>
+            </div>
+          );
+        })}
         <ReceiptRow label="Produksi">{PRODUCTION_STATUS[job.productionStatus]}</ReceiptRow>
       </dl>
       <dl className="receipt-section">

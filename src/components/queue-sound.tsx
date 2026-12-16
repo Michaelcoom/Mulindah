@@ -175,11 +175,13 @@ export function QueueSound({ role, userId, initialCursor }: { role: QueueRole; u
   }
 
   if (!dashboard && !arrival) return null;
+  const soundLabel = sound === "on" ? "Matikan suara SK" : "Aktifkan suara SK";
   return (
     <section aria-label="Notifikasi antrean" className="mx-auto max-w-6xl px-4 pt-4 sm:px-8">
-      <div className="panel flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <div className="text-sm">
-          {dashboard && <p className="text-muted">{sound === "paused" ? "Ketuk Aktifkan suara SK untuk mencoba lagi."
+      <div className="panel flex items-center justify-between gap-3 px-4 py-3">
+        <div className="min-w-0 text-sm">
+          {dashboard && <p className="text-muted">{sound === "paused" ? "Ketuk lonceng untuk mencoba lagi."
+            : sound === "off" ? "Ketuk lonceng untuk mengaktifkan suara SK."
             : "Biarkan Mulindah terbuka agar suara SK terdengar."}</p>}
           <p role="status" className="font-semibold text-accent">
             {arrival && <Link className="underline" href={arrival.orderId ? `/pesanan/${arrival.orderId}` : `/dashboard/${role}`}>
@@ -187,8 +189,17 @@ export function QueueSound({ role, userId, initialCursor }: { role: QueueRole; u
             </Link>}
           </p>
         </div>
-        <button type="button" className="action-secondary" disabled={sound === "starting"} onClick={toggleSound}>
-          {sound === "on" ? "Matikan suara SK" : "Aktifkan suara SK"}
+        <button type="button" className={`${sound === "on" ? "action-primary" : "action-secondary"} size-11 shrink-0 p-0`}
+          aria-label={soundLabel} title={soundLabel} disabled={sound === "starting"} onClick={toggleSound}>
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            {sound === "on" ? (
+              <path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 8H4c0-2 2-3 2-8ZM2.5 9a9.5 9.5 0 0 1 2.7-6.5M21.5 9a9.5 9.5 0 0 0-2.7-6.5" />
+            ) : (
+              <path d="M3 3l18 18M9 3.8A6 6 0 0 1 18 9c0 2.5.5 4 1 5M6.4 6.4A6 6 0 0 0 6 9c0 5-2 6-2 8h13" />
+            )}
+            <path d="M10 20a2.3 2.3 0 0 0 4 0" />
+          </svg>
         </button>
       </div>
     </section>
