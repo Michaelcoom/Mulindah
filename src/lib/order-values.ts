@@ -22,6 +22,10 @@ export type PaymentStatus = keyof typeof PAYMENT_STATUS;
 export type PaymentMethod = keyof typeof PAYMENT_METHOD;
 export type ProductionStatus = keyof typeof PRODUCTION_STATUS;
 
+export function isJobId(value: string) {
+  return /^SK-[A-Z0-9-]{1,61}$/.test(value);
+}
+
 export function isApproved(status: PaymentStatus | null) {
   return status === "dp" || isSettled(status);
 }

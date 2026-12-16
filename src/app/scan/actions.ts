@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireRole, type SessionUser } from "@/lib/auth";
-import { isSettled } from "@/lib/order-values";
+import { isJobId, isSettled } from "@/lib/order-values";
 import { getDatabase } from "@/lib/db";
 import { insertHistory } from "@/lib/history";
 import { readProductionJob } from "@/lib/production";
@@ -23,9 +23,9 @@ const retryDeletion = "Penghapusan file belum selesai. Pindai SK ini lagi untuk 
 
 async function applyTransition(user: SessionUser, rawCode: string, overrideReason?: string): Promise<ScanResult> {
   const id = typeof rawCode === "string" ? rawCode.trim().toUpperCase() : "";
-  if (!/^SK-[A-Z0-9-]{1,61}$/.test(id)) return rejection("Masukkan SKid yang diawali SK-.");
+  if (!isJobId(id)) return rejection("Masukkan SKid yang diawali SK-.");
 
-  const forPrint = user.role === "cetak";
+  const forPrint = user.role === "pickup";
   const db = await getDatabase();
   const result = await db.transaction(async (db): Promise<ScanResult | "picked-up"> => {
     const job = await readProductionJob(db, id);
@@ -57,7 +57,7 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
       }),
     ]);
     return {
-      status: "success", title: forPrint ? "Dah bisa diambil" : "Pesanan sudah diambil",
+      status: "success", title: forPrint ? "Sudah bisa diambil" : "Pesanan sudah diambil",
       message: paymentBlocked ? "Pengambilan dicatat dengan alasan dari admin." : undefined, ...context,
     };
   });
@@ -79,7 +79,7 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
 }
 
 export async function scanTicket(code: string): Promise<ScanResult> {
-  const user = await requireRole("cetak", "kasir", "admin");
+  const user = await requireRole("pickup", "kasir", "admin");
   return applyTransition(user, code);
 }
 

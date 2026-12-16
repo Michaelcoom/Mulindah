@@ -6,7 +6,7 @@ import { ScanPanel } from "./scan-panel";
 export const metadata: Metadata = { title: "Scan SK" };
 
 export default async function ScanPage() {
-  const user = await requireRole("cetak", "kasir", "admin");
+  const user = await requireRole("pickup", "kasir", "admin");
 
   return (
     <>
@@ -14,11 +14,11 @@ export default async function ScanPage() {
       <main className="page-wrap max-w-3xl">
         <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Scan SK</h1>
         <p className="mt-2 text-muted">
-          {user.role === "cetak"
-            ? "Pindai surat kerja saat pekerjaan selesai dicetak."
+          {user.role === "pickup"
+            ? "Pindai SK setelah pekerjaan selesai dicetak untuk menandainya siap diambil."
             : "Pindai SK saat pelanggan mengambil pesanan. File unggahan dihapus setelah pengambilan."}
         </p>
-        <ScanPanel canOverride={user.role === "admin"} />
+        <ScanPanel canOverride={user.role === "admin"} continuousCamera={user.role === "pickup"} />
       </main>
     </>
   );

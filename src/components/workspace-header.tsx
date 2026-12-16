@@ -5,7 +5,9 @@ import { Brand } from "@/components/brand";
 import type { SessionUser } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/roles";
 
-export function WorkspaceHeader({ user, page = "dashboard", queueCursor }: { user: SessionUser; queueCursor?: number; page?: "dashboard" | "orders" | "scan" | "recap" | "admin" }) {
+export function WorkspaceHeader({ user, page = "dashboard", queueCursor, printQueueSize }: {
+  user: SessionUser; queueCursor?: number; printQueueSize?: number; page?: "dashboard" | "orders" | "scan" | "recap" | "admin";
+}) {
   const linkClass = "rounded-lg px-3 py-2 text-sm font-semibold text-muted hover:text-accent aria-[current=page]:bg-surface aria-[current=page]:text-accent";
 
   return (
@@ -14,11 +16,13 @@ export function WorkspaceHeader({ user, page = "dashboard", queueCursor }: { use
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-5 gap-y-3 px-4 py-3.5 sm:px-8">
         <Link href="/" aria-label="Mulindah, beranda" className="rounded-lg"><Brand /></Link>
         <nav className="order-last -mx-1 flex w-full flex-1 basis-full flex-wrap gap-1 sm:order-none sm:mx-0 sm:w-auto sm:basis-auto sm:gap-2" aria-label="Navigasi utama">
-          <Link href={`/dashboard/${user.role}`} aria-current={page === "dashboard" ? "page" : undefined} className={linkClass}>Dasbor</Link>
-          {user.role !== "cetak" && (
+          {user.role !== "pickup" && (
+            <Link href={`/dashboard/${user.role}`} aria-current={page === "dashboard" ? "page" : undefined} className={linkClass}>Dasbor</Link>
+          )}
+          {user.role !== "cetak" && user.role !== "pickup" && (
             <Link href="/pesanan" aria-current={page === "orders" ? "page" : undefined} className={linkClass}>Pesanan</Link>
           )}
-          {(user.role === "admin" || user.role === "kasir" || user.role === "cetak") && (
+          {(user.role === "admin" || user.role === "kasir" || user.role === "pickup") && (
             <Link href="/scan" aria-current={page === "scan" ? "page" : undefined} className={linkClass}>Scan</Link>
           )}
           {(user.role === "kasir" || user.role === "admin") && (
@@ -40,7 +44,7 @@ export function WorkspaceHeader({ user, page = "dashboard", queueCursor }: { use
       </div>
     </header>
     {(user.role === "kasir" || user.role === "designer" || user.role === "cetak") &&
-      <QueueSound role={user.role} userId={user.id} initialCursor={queueCursor} />}
+      <QueueSound role={user.role} userId={user.id} initialCursor={queueCursor} printQueueSize={printQueueSize} />}
     </>
   );
 }

@@ -4,6 +4,13 @@ import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { isApproved, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { PHOTO_KEY, type SashSlot } from "@/lib/catalog";
 
+const HAS_OPENED_SK_PRINT = `EXISTS (
+  SELECT 1 FROM history printed WHERE printed.order_id = j.order_id AND printed.job_id = j.id
+    AND printed.event_type = 'print_sk' AND printed.entered_name IS NOT NULL AND printed.print_opened_at IS NOT NULL
+)`;
+export const PRINT_QUEUE_FILTER = `j.production_status = 'cetak' AND NOT ${HAS_OPENED_SK_PRINT}`;
+export const IN_PRODUCTION_FILTER = `j.production_status = 'cetak' AND ${HAS_OPENED_SK_PRINT}`;
+
 export type ProductionJob = {
   id: string;
   orderId: number;

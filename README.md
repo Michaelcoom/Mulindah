@@ -29,7 +29,7 @@ npm.cmd run start
 
 Choose a password for `admin` during seeding. Open `http://localhost:3000` and use **Admin → Pengguna** to create the staff accounts. The dependency install needs registry access. The install command uses the SQLite package's bundled Windows binary. The built app runs offline on the LAN.
 
-For a test installation, use `npm.cmd run db:seed -- --demo` in place of the seed command above. The script adds example orders and prints a generated password for any newly created `demo-designer`, `demo-kasir`, and `demo-cetak` accounts.
+For a test installation, use `npm.cmd run db:seed -- --demo` in place of the seed command above. The script adds example orders and prints a generated password for any newly created `demo-designer`, `demo-kasir`, `demo-cetak`, and `demo-pickup` accounts.
 
 For updates, stop the running server or its scheduled task, run `npm.cmd ci --ignore-scripts` if the lockfile changed, then run `npm.cmd run build` and start the server again. SQLite schema updates run automatically when the application opens the database.
 
@@ -55,10 +55,13 @@ For a manual Windows configuration, note the current subnet, gateway, and DNS fr
 
 - **Designer** opens the order and creates its SKs. Foto enters **Cetak** immediately and can include several files. For other products, the designer uploads the artwork and marks design complete after DP or full payment is recorded.
 - **Kasir** creates the Nota from the SKs, records payment, and scans at pickup after full payment.
-- **Cetak** downloads production files, enters the operator's name to print an SK, and scans it when printing is finished. On a phone, open **Ruang cetak**, tap **Aktifkan suara SK**, and keep the dashboard on screen to hear new SKs enter the queue.
+- **Cetak** downloads production files and enters the operator's name to print an SK. Opening the print dialog moves the SK to **Sedang diproses**. Tap the bell in **Ruang cetak** to enable sound for new SKs.
+- **Pick-Up** opens directly on **Scan SK**. Scan the SK when production finishes to mark it **Sudah bisa diambil**. Kasir records collection when the customer arrives.
 - **Admin** manages accounts and the product catalog. Open a detail page through **Pesanan** for **Koreksi pesanan** and **Riwayat pesanan**. For unpaid pickup, open **Scan** and enter a reason in the admin override.
 
-Choose the 80 mm roll size in the printer driver, use 100% scale, and turn off browser headers and footers. The scanner must read QR codes in USB keyboard mode and send Enter after the SKid. The **Scan** page also accepts typed SKids.
+Choose the 80 mm roll size in the printer driver, use 100% scale, and turn off browser headers and footers.
+
+On a tablet, open the HTTPS site, tap **Scan dengan kamera**, and allow camera access. Hold one SK QR code inside the frame. Pick-Up can scan the next SK immediately. Tap **Tutup kamera** to stop. Kasir and Admin reopen the camera for each collection. For a USB scanner, use keyboard mode and send Enter after the SKid. You can also type the SKid and press Enter.
 
 ## Run automatically at Windows startup
 

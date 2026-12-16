@@ -2,13 +2,14 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Brand } from "@/components/brand";
 import { getCurrentUser } from "@/lib/auth";
+import { roleHome } from "@/lib/roles";
 import { LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Masuk" };
 
 export default async function LoginPage() {
   const user = await getCurrentUser();
-  if (user) redirect(`/dashboard/${user.role}`);
+  if (user) redirect(roleHome(user.role));
 
   return (
     <main className="grid min-h-svh place-items-center px-4 py-8 sm:px-8">

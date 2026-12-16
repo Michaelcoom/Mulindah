@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { endSession, startSession } from "@/lib/auth";
 import { DatabaseSetupError, getDatabase } from "@/lib/db";
 import { isUsername, MAX_PASSWORD_LENGTH, verifyPassword } from "@/lib/password";
+import { roleHome } from "@/lib/roles";
 
 export type LoginState = { error: string | null };
 
@@ -42,7 +43,7 @@ export async function login(_state: LoginState, formData: FormData): Promise<Log
     return { error: cause instanceof DatabaseSetupError ? setupMessages[cause.stage] : "Masuk gagal karena ada masalah pada server. Coba lagi." };
   }
   if (!role) return { error };
-  redirect(`/dashboard/${role}`);
+  redirect(roleHome(role));
 }
 
 export async function logout(): Promise<void> {

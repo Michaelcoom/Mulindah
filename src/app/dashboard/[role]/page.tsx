@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { JobFileLink } from "@/components/job-file-links";
 import { PaymentBadge, StatusBadge } from "@/components/status-badge";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -8,11 +8,11 @@ import { requireRole } from "@/lib/auth";
 import { readDashboard } from "@/lib/dashboard";
 import { isApproved, PRODUCTION_STATUS } from "@/lib/order-values";
 import { readActiveFiles, readRecentOperators } from "@/lib/production";
-import { canCreateOrders, isRole, ROLE_LABEL, ROLES, type Role } from "@/lib/roles";
+import { canCreateOrders, DASHBOARD_ROLES, isRole, ROLE_LABEL, type Role } from "@/lib/roles";
 import { PHOTO_KEY } from "@/lib/catalog";
 import { OperatorPrint } from "./operator-print";
 
-type PageProps = { params: Promise<{ role: string }>; searchParams: Promise<{ halaman?: string | string[] }> };
+type PageProps = { params: Promise<{ role: string }>; searchParams: Promise<{ halaman?: string | string[]; tab?: string | string[] }> };
 type Job = Awaited<ReturnType<typeof readDashboard>>["jobs"][number];
 
 const numberFormat = new Intl.NumberFormat("id-ID");
@@ -36,29 +36,33 @@ function QueueStatus({ job, role }: { job: Job; role: Role }) {
 export default async function RoleDashboard({ params, searchParams }: PageProps) {
   const { role } = await params;
   if (!isRole(role)) notFound();
+  if (role === "pickup") redirect("/scan");
   const user = await requireRole("admin", role);
-  const { halaman } = await searchParams;
+  const { halaman, tab } = await searchParams;
+  const inProduction = role === "cetak" && tab === "proses";
   const requested = typeof halaman === "string" ? Number(halaman) : 1;
   const isQueue = role !== "admin";
   const page = isQueue && Number.isSafeInteger(requested) && requested > 0 && Number.isSafeInteger(requested * 20) ? requested : 1;
-  const [{ view, metrics, jobs, hasNext, cursor }, names] = await Promise.all([
-    readDashboard(role, page, user.role === "photographer" ? user.id : null),
-    user.role === "cetak" ? readRecentOperators() : [],
+  const [{ view, metrics, jobs, hasNext, cursor, printQueueSize }, names] = await Promise.all([
+    readDashboard(role, page, user.role === "photographer" ? user.id : null, inProduction),
+    user.role === "cetak" && !inProduction ? readRecentOperators() : [],
   ]);
   const files = role === "cetak" ? await readActiveFiles(jobs.map((job) => job.id)) : null;
+  const queueTitle = inProduction ? "Sedang diproses" : view.queue;
+  const queueUrl = `/dashboard/${role}?${inProduction ? "tab=proses&" : ""}halaman=`;
 
   return (
     <>
-      <WorkspaceHeader user={user} queueCursor={cursor} />
+      <WorkspaceHeader user={user} queueCursor={cursor} printQueueSize={printQueueSize} />
       <main className="page-wrap">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{view.title}</h1>
           {canCreateOrders(user.role) && <Link href="/pesanan/baru" className="action-primary">Pesanan baru</Link>}
-          {(user.role === "cetak" || user.role === "kasir") && <Link href="/scan" className="action-primary">Scan SK</Link>}
+          {user.role === "kasir" && <Link href="/scan" className="action-primary">Scan SK</Link>}
         </div>
         {user.role === "admin" && (
           <nav aria-label="Dasbor per peran" className="mt-5 flex flex-wrap gap-1.5">
-            {ROLES.map((item) => (
+            {DASHBOARD_ROLES.map((item) => (
               <Link key={item} href={`/dashboard/${item}`} aria-current={item === role ? "page" : undefined}
                 className={`rounded-lg px-3 py-2 text-sm font-semibold ${item === role ? "bg-accent text-white" : "text-muted hover:bg-paper hover:text-accent"}`}>
                 {ROLE_LABEL[item]}
@@ -79,10 +83,18 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
             ))}
           </dl>
         </section>}
-        <section aria-labelledby="queue-heading" className="panel mt-7 overflow-hidden">
-          <h2 id="queue-heading" className="px-4 py-4 text-xl font-bold tracking-tight sm:px-5">{view.queue}</h2>
+        {role === "cetak" && (
+          <nav aria-label="Pekerjaan cetak" className="mt-7 flex flex-wrap gap-2">
+            <Link href="/dashboard/cetak" aria-current={!inProduction ? "page" : undefined}
+              className={!inProduction ? "action-primary" : "action-secondary"}>Antrean cetak</Link>
+            <Link href="/dashboard/cetak?tab=proses" aria-current={inProduction ? "page" : undefined}
+              className={inProduction ? "action-primary" : "action-secondary"}>Sedang diproses</Link>
+          </nav>
+        )}
+        <section aria-labelledby="queue-heading" className={`panel overflow-hidden ${role === "cetak" ? "mt-3" : "mt-7"}`}>
+          <h2 id="queue-heading" className="px-4 py-4 text-xl font-bold tracking-tight sm:px-5">{queueTitle}</h2>
           {jobs.length === 0 ? (
-            <p className="border-t border-line px-4 py-7 text-muted sm:px-5">{view.empty}</p>
+            <p className="border-t border-line px-4 py-7 text-muted sm:px-5">{inProduction ? "Belum ada pekerjaan yang sedang diproses." : view.empty}</p>
           ) : (
             <table className="queue-table border-t border-line" aria-labelledby="queue-heading" role="table">
               <thead role="rowgroup"><tr role="row" className="text-sm text-muted">
@@ -90,7 +102,7 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
                 <th scope="col" role="columnheader">Pelanggan</th>
                 <th scope="col" role="columnheader">Jenis</th>
                 <th scope="col" role="columnheader">{files ? "File produksi" : "Status"}</th>
-                {files && <th scope="col" role="columnheader">Cetak</th>}
+                {files && <th scope="col" role="columnheader">{inProduction ? "Operator" : "Cetak"}</th>}
               </tr></thead>
               <tbody role="rowgroup">
                 {jobs.map((job) => {
@@ -112,7 +124,7 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
                     </td>
                     {files && (
                       <td role="cell">
-                        {user.role === "cetak" ? <OperatorPrint jobId={job.id} names={names} />
+                        {inProduction ? job.printedBy ?? "—" : user.role === "cetak" ? <OperatorPrint jobId={job.id} names={names} />
                           : <Link href={`/sk/${job.id}/cetak`} className="action-secondary whitespace-nowrap">Pratinjau SK</Link>}
                       </td>
                     )}
@@ -125,9 +137,9 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
         </section>
         {(page > 1 || hasNext) && (
           <nav aria-label="Halaman antrean" className="mt-4 flex items-center justify-end gap-3">
-            {page > 1 && <Link href={`/dashboard/${role}?halaman=${page - 1}`} className="action-secondary">Sebelumnya</Link>}
+            {page > 1 && <Link href={queueUrl + (page - 1)} className="action-secondary">Sebelumnya</Link>}
             <span className="text-sm text-muted">Halaman {page}</span>
-            {hasNext && <Link href={`/dashboard/${role}?halaman=${page + 1}`} className="action-secondary">Berikutnya</Link>}
+            {hasNext && <Link href={queueUrl + (page + 1)} className="action-secondary">Berikutnya</Link>}
           </nav>
         )}
       </main>

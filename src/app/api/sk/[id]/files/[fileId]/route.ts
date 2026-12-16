@@ -6,7 +6,7 @@ import { ownsPhotoJob } from "@/lib/production";
 export async function GET(request: Request, { params }: { params: Promise<{ id: string; fileId: string }> }) {
   const user = await getCurrentUser();
   if (!user) return new Response("Masuk untuk mengunduh file.", { status: 401 });
-  if (user.role === "kasir") return new Response("Anda tidak memiliki akses ke file ini.", { status: 403 });
+  if (user.role === "kasir" || user.role === "pickup") return new Response("Anda tidak memiliki akses ke file ini.", { status: 403 });
 
   const { id, fileId } = await params;
   const number = Number(fileId);

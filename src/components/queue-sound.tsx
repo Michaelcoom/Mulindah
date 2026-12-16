@@ -47,7 +47,9 @@ const messages = {
   cetak: "SK baru masuk ke antrean cetak",
 };
 
-export function QueueSound({ role, userId, initialCursor }: { role: QueueRole; userId: number; initialCursor?: number }) {
+export function QueueSound({ role, userId, initialCursor, printQueueSize }: {
+  role: QueueRole; userId: number; initialCursor?: number; printQueueSize?: number;
+}) {
   const router = useRouter();
   const path = usePathname();
   const session = useContext(Session)!;
@@ -96,11 +98,17 @@ export function QueueSound({ role, userId, initialCursor }: { role: QueueRole; u
           return;
         }
         if (!response.ok) return;
-        const result = await response.json() as { cursor: number; count: number; orderId: number | null };
+        const result = await response.json() as {
+          cursor: number; count: number; orderId: number | null; queueSize?: number; completed?: number;
+        };
         if (stopped) return;
 
         queue.cursor = result.cursor;
-        if (result.count === 0) return;
+        if (result.count === 0) {
+          const queueChanged = printQueueSize !== undefined && result.queueSize !== undefined && result.queueSize !== printQueueSize;
+          if (dashboard && (queueChanged || result.completed)) router.refresh();
+          return;
+        }
 
         setArrival({ count: result.count, orderId: result.orderId });
         if (dashboard || path === "/pesanan" || (role === "designer" && /^\/pesanan\/\d+$/.test(path))) router.refresh();
@@ -132,7 +140,7 @@ export function QueueSound({ role, userId, initialCursor }: { role: QueueRole; u
     }
 
     return stopChecking;
-  }, [router, userId, session, role, dashboard, initialCursor, path]);
+  }, [router, userId, session, role, dashboard, initialCursor, path, printQueueSize]);
 
   async function toggleSound() {
     const queue = session.current;

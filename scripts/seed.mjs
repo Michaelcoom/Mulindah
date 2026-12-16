@@ -4,6 +4,7 @@ import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { createInitialAdmin, getDatabase } from "../src/lib/db.ts";
 import { hashPassword } from "../src/lib/password.ts";
+import { storedRole } from "../src/lib/roles.ts";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 
@@ -35,7 +36,7 @@ async function seedAdmin(db) {
 }
 
 async function seedDemo(db) {
-  const roles = ["designer", "kasir", "cetak"];
+  const roles = ["designer", "kasir", "cetak", "pickup"];
   const username = (role) => `demo-${role}`;
   const password = randomBytes(12).toString("base64url");
   const hashes = await Promise.all(roles.map(() => hashPassword(password)));
@@ -51,8 +52,9 @@ async function seedDemo(db) {
   const createdUsers = await db.transaction(async (tx) => {
     const created = [];
     for (const [index, role] of roles.entries()) {
-      const result = await tx.run(`INSERT INTO users (username, password_hash, role, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?) ON CONFLICT(username) DO NOTHING`, username(role), hashes[index], role, now, now);
+      const { base, override } = storedRole(role);
+      const result = await tx.run(`INSERT INTO users (username, password_hash, role, role_override, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(username) DO NOTHING`, username(role), hashes[index], base, override, now, now);
       if (result.changes) created.push(username(role));
     }
     const findUser = "SELECT id FROM users WHERE username = ? AND role = ?";

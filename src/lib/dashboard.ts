@@ -2,7 +2,8 @@ import "server-only";
 
 import { getDatabase } from "@/lib/db";
 import type { PaymentStatus, ProductionStatus } from "@/lib/order-values";
-import type { Role } from "@/lib/roles";
+import { IN_PRODUCTION_FILTER, PRINT_QUEUE_FILTER } from "@/lib/production";
+import type { DashboardRole } from "@/lib/roles";
 
 type QueueJob = {
   id: string;
@@ -15,11 +16,13 @@ type QueueJob = {
   quantity: number;
   productionStatus: ProductionStatus;
   paymentStatus: PaymentStatus | null;
+  printedBy: string | null;
 };
 
 const PAID_OR_APPROVED = "i.effective_status IN ('dp', 'dibayar', 'bon_spesial')";
 const NEEDS_APPROVAL = "(i.effective_status IS NULL OR i.effective_status = 'belum_bayar')";
 const READY_FOR_PICKUP = "j.production_status = 'selesai' AND i.effective_status IN ('dibayar', 'bon_spesial')";
+const PRINT_QUEUE_SIZE = `SELECT COUNT(*) FROM jobs j WHERE ${PRINT_QUEUE_FILTER}`;
 
 const METRICS = {
   noInvoice: {
@@ -39,15 +42,15 @@ const METRICS = {
   readyFilePrint: {
     label: "Desain jadi dalam antrean cetak", unit: "SK",
     sql: `SELECT COUNT(*) FROM jobs j JOIN product_types p ON p.id = j.product_type_id
-      WHERE j.production_status = 'cetak' AND j.direct_to_print = 1 AND p.catalog_key IS NOT 'foto'`,
+      WHERE ${PRINT_QUEUE_FILTER} AND j.direct_to_print = 1 AND p.catalog_key IS NOT 'foto'`,
   },
   print: {
     label: "Antrean cetak", unit: "SK",
-    sql: "SELECT COUNT(*) FROM jobs WHERE production_status = 'cetak'",
+    sql: PRINT_QUEUE_SIZE,
   },
   noFile: {
     label: "File belum ada", unit: "SK",
-    sql: `SELECT COUNT(*) FROM jobs j WHERE j.production_status = 'cetak' AND NOT EXISTS (
+    sql: `SELECT COUNT(*) FROM jobs j WHERE ${PRINT_QUEUE_FILTER} AND NOT EXISTS (
       SELECT 1 FROM job_files f WHERE f.job_id = j.id AND f.replaced_at IS NULL AND f.pickup_removed_at IS NULL AND f.sash_slot IS NULL
     )`,
   },
@@ -90,15 +93,18 @@ const DASHBOARDS = {
   cetak: {
     title: "Ruang cetak", queue: "Antrean cetak", empty: "Belum ada SK di antrean cetak.",
     metrics: ["print", "noFile", "finished"],
-    filter: "j.production_status = 'cetak'", sort: "j.created_at ASC",
+    filter: PRINT_QUEUE_FILTER, sort: "j.created_at ASC",
   },
-} satisfies Record<Role, {
+} satisfies Record<DashboardRole, {
   title: string; queue: string; empty: string; metrics: (keyof typeof METRICS)[]; filter: string; sort: string;
 }>;
 
-export async function readDashboard(role: Role, page: number, photographerId: number | null = null) {
+export async function readDashboard(role: DashboardRole, page: number, photographerId: number | null = null, inProduction = false) {
   const db = await getDatabase();
   const view = DASHBOARDS[role];
+  const showInProduction = role === "cetak" && inProduction;
+  const filter = showInProduction ? IN_PRODUCTION_FILTER : view.filter;
+  const sort = showInProduction ? "j.printed_at DESC" : view.sort;
   const counts = view.metrics.map((key) => `(${METRICS[key].sql}) AS "${key}"`);
   const readMetrics = db.get<Record<string, number>>(
     `SELECT (${HISTORY_CURSOR}) AS cursor${counts.length ? ", " + counts.join(", ") : ""}`);
@@ -106,21 +112,22 @@ export async function readDashboard(role: Role, page: number, photographerId: nu
   const size = paged ? 20 : 8;
   const readJobs = db.all<QueueJob>(`SELECT j.id, j.order_id AS orderId, o.customer_name AS customer, p.name AS product, opt.name AS "option",
       j.quantity, CASE WHEN j.direct_to_print = 1 THEN 0 ELSE p.requires_design END AS requiresDesign,
-      p.catalog_key AS catalogKey, j.production_status AS productionStatus, i.effective_status AS paymentStatus
+      p.catalog_key AS catalogKey, j.production_status AS productionStatus, i.effective_status AS paymentStatus, j.printed_by AS printedBy
     FROM jobs j
     JOIN orders o ON o.id = j.order_id
     JOIN product_types p ON p.id = j.product_type_id
     LEFT JOIN product_options opt ON opt.id = j.product_option_id
     LEFT JOIN invoice_status i ON i.order_id = o.id
-    WHERE (${view.filter}) AND (? IS NULL OR o.created_by = ?)
-    ORDER BY ${view.sort}, j.id
+    WHERE (${filter}) AND (? IS NULL OR o.created_by = ?)
+    ORDER BY ${sort}, j.id
     LIMIT ? OFFSET ?`, photographerId, photographerId, paged ? size + 1 : size, (page - 1) * size);
   const [summary, jobs] = await Promise.all([readMetrics, readJobs]);
 
   const metrics = view.metrics.map((key) => ({
     key, label: METRICS[key].label, unit: METRICS[key].unit, value: summary![key],
   }));
-  return { view, metrics, cursor: summary!.cursor, jobs: jobs.slice(0, size), hasNext: jobs.length > size };
+  return { view, metrics, cursor: summary!.cursor, printQueueSize: role === "cetak" ? summary!.print : undefined,
+    jobs: jobs.slice(0, size), hasNext: jobs.length > size };
 }
 
 const HISTORY_CURSOR = "SELECT COALESCE(MAX(id), 0) FROM history";
@@ -139,9 +146,14 @@ export async function readQueueArrivals(role: "designer" | "kasir" | "cetak", us
           SELECT 1 FROM jobs j WHERE j.order_id = h.order_id AND j.designer_username = ? COLLATE NOCASE
         )`,
     cetak: `SELECT DISTINCT j.id FROM history h JOIN jobs j ON j.id = h.job_id AND j.order_id = h.order_id
-      WHERE h.id > ? AND h.event_type = 'production_status' AND h.to_value = 'cetak' AND j.production_status = 'cetak'`,
+      WHERE h.id > ? AND h.event_type = 'production_status' AND h.to_value = 'cetak' AND ${PRINT_QUEUE_FILTER}`,
   };
+  const queueSize = role === "cetak" ? `, (${PRINT_QUEUE_SIZE}) AS queueSize` : "";
+  const trackCompletion = role === "cetak" || role === "kasir";
+  const completed = trackCompletion ? `, EXISTS (
+    SELECT 1 FROM history WHERE id > ? AND event_type = 'production_status' AND from_value = 'cetak' AND to_value = 'selesai'
+  ) AS completed` : "";
   return (await getDatabase()).get(`SELECT (${HISTORY_CURSOR}) AS cursor, COUNT(*) AS count,
-    ${role === "cetak" ? "NULL" : "MAX(id)"} AS orderId FROM (${matches[role]})`,
-    after, ...(role === "designer" ? [username] : []));
+    ${role === "cetak" ? "NULL" : "MAX(id)"} AS orderId${queueSize}${completed} FROM (${matches[role]})`,
+    ...(trackCompletion ? [after] : []), after, ...(role === "designer" ? [username] : []));
 }

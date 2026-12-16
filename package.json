@@ -19,6 +19,7 @@
     "@tursodatabase/serverless": "1.4.1",
     "@vercel/blob": "2.9.0",
     "better-sqlite3": "13.2.0",
+    "jsqr": "1.4.0",
     "next": "16.4.6",
     "qrcode": "1.5.4",
     "react": "19.3.1",

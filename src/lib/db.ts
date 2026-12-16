@@ -73,7 +73,7 @@ type ShopDatabase = DatabaseQueries & { transaction: RunInTransaction; close: ()
 const runtime = globalThis as typeof globalThis & { mulindahDatabase?: Promise<ShopDatabase> };
 const migrations = [
   "001-initial.sql", "002-order-entry.sql", "003-production.sql", "004-pickup-file-cleanup.sql", "005-transaction-recap.sql",
-  "006-product-catalog.sql", "007-billing-and-recap.sql",
+  "006-product-catalog.sql", "007-billing-and-recap.sql", "008-pickup-role.sql",
 ];
 
 function openLocalDatabase(): ShopDatabase {

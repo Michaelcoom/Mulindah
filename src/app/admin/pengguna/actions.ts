@@ -7,7 +7,7 @@ import { requireRole } from "@/lib/auth";
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { formText } from "@/lib/form-values";
 import { hashPassword, isUsername, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password";
-import { isRole, type Role } from "@/lib/roles";
+import { isRole, storedRole, type Role } from "@/lib/roles";
 
 const passwordError = "Gunakan kata sandi sepanjang 8–128 karakter.";
 
@@ -34,9 +34,9 @@ export async function addUser(form: FormData): Promise<AdminResult> {
   const result = await db.transaction(async (db) => {
     if (!await readActiveAdmin(db, admin.id)) return { error: "Akses admin sudah berubah." };
     const now = Date.now();
-    const photographer = role === "photographer";
+    const { base, override } = storedRole(role);
     const inserted = await db.run(`INSERT INTO users (username, password_hash, role, role_override, created_at, updated_at)
-      VALUES (?,?,?,?,?,?) ON CONFLICT(username) DO NOTHING`, username, hash, photographer ? "designer" : role, photographer ? role : null, now, now);
+      VALUES (?,?,?,?,?,?) ON CONFLICT(username) DO NOTHING`, username, hash, base, override, now, now);
     return inserted.changes ? { message: "Pengguna ditambahkan." } : { error: "Nama pengguna sudah dipakai." };
   });
   if ("message" in result) revalidatePath("/admin/pengguna");
@@ -60,9 +60,9 @@ export async function saveUserAccess(id: number, form: FormData): Promise<AdminR
       return { error: "Aktifkan akun admin lain sebelum mengubah akses akun ini." };
     }
 
-    const photographer = role === "photographer";
+    const { base, override } = storedRole(role);
     await db.run("UPDATE users SET role = ?, role_override = ?, active = ?, updated_at = ? WHERE id = ?",
-      photographer ? "designer" : role, photographer ? role : null, Number(active), Date.now(), id);
+      base, override, Number(active), Date.now(), id);
     await db.run("DELETE FROM sessions WHERE user_id = ?", id);
     return { changed: true };
   });
