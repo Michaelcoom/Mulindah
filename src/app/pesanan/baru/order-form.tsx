@@ -93,9 +93,9 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
             onChange={(event) => setCustomerName(event.target.value)} required maxLength={120} />
         </label>
         <label className="grid gap-1.5 text-sm font-semibold">
-          No. HP
+          No. HP (opsional)
           <input className="field-control" name="phoneNumber" type="tel" autoComplete="off" value={phoneNumber}
-            onChange={(event) => setPhoneNumber(event.target.value)} required maxLength={32} />
+            onChange={(event) => setPhoneNumber(event.target.value)} maxLength={32} />
         </label>
       </fieldset>
       <fieldset disabled={pending || savedId !== null} className="panel min-w-0 divide-y divide-line">

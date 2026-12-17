@@ -42,12 +42,13 @@ export async function readTransactionRecap(start: number, end: number, page: num
   const db = await getDatabase();
   const rows = await db.all<RecapRow>(`WITH entries AS (
       SELECT order_id AS id, 'invoice' AS kind, order_id AS orderId, id AS invoiceId,
-        created_by AS actorId, created_at AS date, total_amount AS amount, NULL AS method, effective_status AS status,
+        created_by AS actorId, created_at AS date, total_amount AS amount,
+        CASE WHEN hutang THEN effective_method END AS method, effective_status AS status,
         CASE WHEN bon_spesial THEN total_amount - paid_amount ELSE 0 END AS bon, recap_hidden_by IS NOT NULL AS hiddenInvoice
       FROM invoice_status WHERE created_at >= ? AND created_at < ? AND (recap_hidden_by IS NOT NULL) = ?
       UNION ALL
       SELECT p.id, p.kind, i.order_id, p.invoice_id, p.actor_id, p.created_at, p.amount, p.method,
-        CASE WHEN i.voided_at IS NOT NULL THEN 'batal' WHEN i.bon_spesial THEN 'bon_spesial' ELSE i.payment_status END, 0,
+        CASE WHEN i.voided_at IS NOT NULL THEN 'batal' WHEN i.hutang THEN 'hutang' WHEN i.bon_spesial THEN 'bon_spesial' ELSE i.payment_status END, 0,
         i.recap_hidden_by IS NOT NULL
       FROM payment_transactions p JOIN invoices i ON i.id = p.invoice_id
       WHERE p.created_at >= ? AND p.created_at < ? AND (p.recap_hidden_by IS NOT NULL OR i.recap_hidden_by IS NOT NULL) = ?

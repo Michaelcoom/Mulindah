@@ -47,7 +47,7 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
     readDashboard(role, page, user.role === "photographer" ? user.id : null, inProduction),
     user.role === "cetak" && !inProduction ? readRecentOperators() : [],
   ]);
-  const files = role === "cetak" ? await readActiveFiles(jobs.map((job) => job.id)) : null;
+  const files = role === "cetak" ? await readActiveFiles(jobs.flatMap((job) => job.memberIds)) : null;
   const queueTitle = inProduction ? "Sedang diproses" : view.queue;
   const queueUrl = `/dashboard/${role}?${inProduction ? "tab=proses&" : ""}halaman=`;
 
@@ -106,7 +106,7 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
               </tr></thead>
               <tbody role="rowgroup">
                 {jobs.map((job) => {
-                  const active = files?.get(job.id);
+                  const active = job.memberIds.flatMap((id) => files?.get(id) ?? []);
                   return (
                   <tr key={job.id} role="row" className="click-row">
                     <th scope="row" role="rowheader" className="text-sm font-bold whitespace-nowrap text-accent">
@@ -114,11 +114,14 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
                     </th>
                     <td role="cell" className="font-medium break-words">{job.customer}</td>
                     <td role="cell" className="text-muted">
-                      {job.product}{job.option && ` · ${job.option}`} <span className="whitespace-nowrap">× {numberFormat.format(job.quantity)}</span>
+                      {job.product}{job.memberIds.length === 1 && job.option && ` · ${job.option}`} <span className="whitespace-nowrap">× {numberFormat.format(job.quantity)}</span>
+                      {job.memberIds.length > 1 && <p className="text-sm">{job.memberIds.length} item</p>}
                     </td>
                     <td role="cell">
                       {files ? active?.length ? (
-                        <ul className="grid gap-1 text-sm">{active.map((file) => <li key={file.id}><JobFileLink file={file} /></li>)}</ul>
+                        <ul className="grid gap-1 text-sm">{active.map((file) => <li key={file.id}>
+                          {job.memberIds.length > 1 && `Item ${job.memberIds.indexOf(file.jobId) + 1} · `}<JobFileLink file={file} />
+                        </li>)}</ul>
                       ) : <StatusBadge label={job.catalogKey === PHOTO_KEY ? "Tanpa file foto" : "Tanpa file"}
                         tone="neutral" /> : <QueueStatus job={job} role={role} />}
                     </td>

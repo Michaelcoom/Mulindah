@@ -4,8 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
-import { recordHistory } from "@/lib/history";
-import { PRINT_QUEUE_FILTER } from "@/lib/production";
+import { insertHistory, recordHistory } from "@/lib/history";
+import { PRINT_QUEUE_FILTER, readPrintBatch } from "@/lib/production";
 
 type PrintState = { error: string | null };
 
@@ -19,15 +19,18 @@ export async function startOperatorPrint(jobId: string, _state: PrintState, form
 
   const db = await getDatabase();
   const result = await db.transaction(async (db) => {
-    const job = await db.get<{ orderId: number; printedBy: string | null; revision: number }>(
-      `SELECT j.order_id AS orderId, j.printed_by AS printedBy, j.revision_number AS revision
-       FROM jobs j WHERE j.id = ? AND ${PRINT_QUEUE_FILTER}`, jobId);
-    if (!job) return null;
-    const history = await recordHistory(db, {
-      actorId: user.id, orderId: job.orderId, jobId, type: "print_sk", from: job.printedBy ?? undefined,
-      to: operator, enteredName: operator, at: Date.now(), jobRevision: job.revision,
-    });
-    return Number(history.lastInsertRowid);
+    const sheets = await db.all<{ id: string; orderId: number; printedBy: string | null; revision: number }>(
+      `SELECT j.id, j.order_id AS orderId, j.printed_by AS printedBy, j.revision_number AS revision
+       FROM work_sheets j WHERE j.order_id = (SELECT order_id FROM jobs WHERE id = ?)
+         AND (j.id = ? OR ?) AND ${PRINT_QUEUE_FILTER} ORDER BY j.id`, jobId, jobId, Number(form.get("all") === "on"));
+    if (!sheets.some((sheet) => sheet.id === jobId)) return null;
+    const printBatch = crypto.randomUUID();
+    const at = Date.now();
+    await db.batch(sheets.map((job) => insertHistory({
+      actorId: user.id, orderId: job.orderId, jobId: job.id, type: "print_sk", from: job.printedBy ?? undefined,
+      to: operator, enteredName: operator, at, jobRevision: job.revision, printBatch,
+    })));
+    return db.value<number>("SELECT id FROM history WHERE print_batch = ? AND job_id = ?", printBatch, jobId);
   });
 
   if (!result) return { error: "SK ini sudah keluar dari antrean cetak." };
@@ -39,19 +42,15 @@ export async function openOperatorPrint(jobId: string, printId: number): Promise
   if (typeof jobId !== "string" || !Number.isSafeInteger(printId) || printId < 1) return { error: "Cetakan tidak valid." };
 
   const started = await (await getDatabase()).transaction(async (db) => {
-    const ticket = await db.get<{ orderId: number; operator: string }>(`SELECT j.order_id AS orderId, h.entered_name AS operator
-      FROM history h JOIN jobs j ON j.id = h.job_id AND j.order_id = h.order_id
-      WHERE h.id = ? AND j.id = ? AND h.actor_id = ? AND h.event_type = 'print_sk'
-        AND h.job_revision = j.revision_number AND h.entered_name IS NOT NULL AND h.print_opened_at IS NULL
-        AND ${PRINT_QUEUE_FILTER}`, printId, jobId, user.id);
-    if (!ticket) return null;
+    const tickets = await readPrintBatch(db, user.id, jobId, printId);
+    if (!tickets.length || tickets.some((ticket) => ticket.opened || !ticket.eligible)) return null;
 
     const now = Date.now();
-    await db.batch([
-      { sql: "UPDATE history SET print_opened_at = ? WHERE id = ?", args: [now, printId] },
-      { sql: "UPDATE jobs SET printed_by = ?, printed_at = ?, updated_at = ? WHERE id = ?", args: [ticket.operator, now, now, jobId] },
-    ]);
-    return ticket;
+    await db.batch(tickets.flatMap((ticket) => [
+      { sql: "UPDATE history SET print_opened_at = ? WHERE id = ?", args: [now, ticket.id] },
+      { sql: "UPDATE jobs SET printed_by = ?, printed_at = ?, updated_at = ? WHERE COALESCE(sheet_id, id) = ?", args: [ticket.operator, now, now, ticket.jobId] },
+    ]));
+    return tickets[0];
   });
   if (!started) return { error: "SK sudah berubah atau sudah diproses. Kembali ke antrean cetak." };
   revalidatePath("/dashboard/[role]", "page");
@@ -59,15 +58,22 @@ export async function openOperatorPrint(jobId: string, printId: number): Promise
   return { error: null };
 }
 
-export async function recordReceiptPrint(kind: "nota" | "sk", id: string) {
+export async function recordReceiptPrint(kind: "nota" | "sk", id: string, batchRevision?: number) {
   const user = await requireRole("admin", "kasir");
   if ((kind !== "nota" && kind !== "sk") || typeof id !== "string") return { error: "Dokumen tidak valid." };
 
   const db = await getDatabase();
   return db.transaction(async (db) => {
-    const sql = kind === "nota" ? "SELECT order_id FROM invoice_status WHERE id = ?" : "SELECT order_id FROM jobs WHERE id = ?";
+    const sql = kind === "nota" ? "SELECT order_id FROM invoice_status WHERE id = ?" : "SELECT order_id FROM work_sheets WHERE id = ?";
     const orderId = await db.value(sql, id) as number | undefined;
     if (!orderId) return { error: "Dokumen tidak ditemukan." };
+    if (kind === "sk" && batchRevision !== undefined) {
+      const sheets = await db.values<string>(`SELECT j.id FROM work_sheets j JOIN orders o ON o.id = j.order_id
+        WHERE o.id = ? AND o.updated_at = ?`, orderId, batchRevision);
+      if (!sheets.length) return { error: "Pesanan sudah berubah. Muat ulang sebelum mencetak." };
+      await db.batch(sheets.map((jobId) => insertHistory({ actorId: user.id, orderId, jobId, type: "print_sk", at: Date.now() })));
+      return { error: null };
+    }
 
     await recordHistory(db, {
       actorId: user.id, orderId, jobId: kind === "sk" ? id : undefined,

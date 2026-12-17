@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { isJobId } from "@/lib/order-values";
+import { isInvoiceId, isJobId } from "@/lib/order-values";
 
 function cameraError(error: unknown) {
   if (error instanceof DOMException) {
@@ -84,7 +84,7 @@ export function CameraScanner({ onScan, onClose }: {
           context.drawImage(player, (videoWidth - side) / 2, (videoHeight - side) / 2, side, side, 0, 0, canvas.width, canvas.height);
           const frame = context.getImageData(0, 0, canvas.width, canvas.height);
           const code = decode(frame.data, frame.width, frame.height, { inversionAttempts: "dontInvert" })?.data.trim().toUpperCase();
-          const valid = code && isJobId(code);
+          const valid = code && (isJobId(code) || isInvoiceId(code));
           setInvalid(Boolean(code && !valid));
           if (valid && code !== lastCode.current) {
             lastCode.current = code;

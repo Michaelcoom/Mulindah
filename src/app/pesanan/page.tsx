@@ -6,10 +6,12 @@ import { requireRole } from "@/lib/auth";
 import { formatOrderNumber, listOrders } from "@/lib/orders";
 import { formatDate, PRODUCTION_STATUS } from "@/lib/order-values";
 import { canCreateOrders } from "@/lib/roles";
+import { getDatabase } from "@/lib/db";
+import { retryFileRemoval } from "@/app/admin/pesanan/[id]/actions";
 
 export const metadata: Metadata = { title: "Pesanan" };
 
-type Params = { q?: string | string[]; halaman?: string | string[] };
+type Params = { q?: string | string[]; halaman?: string | string[]; dihapus?: string };
 
 function paginationUrl(query: string, page: number) {
   const params = new URLSearchParams();
@@ -24,7 +26,11 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const query = typeof params.q === "string" ? params.q.trim().slice(0, 120) : "";
   const requested = typeof params.halaman === "string" ? Number(params.halaman) : 1;
   const page = requested > 0 && Number.isSafeInteger(requested * 25) && Number.isInteger(requested) ? requested : 1;
-  const { orders, hasNext } = await listOrders(query, page, user.role === "photographer" ? user.id : null);
+  const deleted = user.role === "admin" && typeof params.dihapus === "string" ? Number(params.dihapus) : 0;
+  const [{ orders, hasNext }, pending] = await Promise.all([
+    listOrders(query, page, user.role === "photographer" ? user.id : null),
+    user.role === "admin" ? (await getDatabase()).values<number>("SELECT DISTINCT order_id FROM pending_order_files") : [],
+  ]);
   return (
     <>
       <WorkspaceHeader user={user} page="orders" />
@@ -33,6 +39,15 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Pesanan</h1>
           {canCreateOrders(user.role) && <Link href="/pesanan/baru" className="action-primary">Pesanan baru</Link>}
         </div>
+        {Number.isSafeInteger(deleted) && deleted > 0 && (
+          <p role="status" className="mt-4 font-semibold text-emerald-800">Pesanan {formatOrderNumber(deleted)} dihapus.</p>
+        )}
+        {pending.map((id) => (
+          <form key={id} action={retryFileRemoval.bind(null, id)} className="form-error mt-4 flex flex-wrap items-center justify-between gap-2">
+            <span>File pesanan {formatOrderNumber(id)} belum sepenuhnya terhapus dari penyimpanan.</span>
+            <button type="submit" className="action-secondary">Coba hapus file lagi</button>
+          </form>
+        ))}
         <form action="/pesanan" className="my-5 flex max-w-2xl flex-wrap items-end gap-2.5">
           <label className="grid min-w-52 flex-1 gap-1.5 text-sm font-semibold">
             Cari pesanan

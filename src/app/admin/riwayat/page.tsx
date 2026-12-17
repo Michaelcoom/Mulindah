@@ -129,6 +129,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
                 <div className="flex flex-wrap items-start justify-between gap-1">
                   <h2 className="font-bold">
                     {entry.type === "admin_edit" && entry.reason?.startsWith("Revisi SK") ? "Revisi SK" :
+                      entry.type === "admin_edit" && entry.reason?.startsWith("Edit nota ") ? "Edit nota" :
                       entry.type === "print_sk" && !entry.enteredName ? "Cetak ulang SK" : eventLabels[entry.type]}
                   </h2>
                   <time className="text-sm text-muted" dateTime={new Date(entry.date).toISOString()}>{formatDate(entry.date)}</time>

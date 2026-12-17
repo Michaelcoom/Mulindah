@@ -17,7 +17,7 @@ export default async function ScanPage() {
         <p className="mt-2 text-muted">
           {user.role === "pickup"
             ? "Pindai SK setelah pekerjaan selesai dicetak untuk menandainya siap diambil."
-            : "Pindai SK saat pelanggan mengambil pesanan. File unggahan dihapus setelah pengambilan."}
+            : "Pindai nota untuk mengambil seluruh pesanan atau SK untuk satu jenis. File dihapus setelah pengambilan."}
         </p>
         <ScanPanel canOverride={user.role === "admin"} continuousCamera={user.role === "pickup"} />
         {user.role === "pickup" && <ReadyOrders />}

@@ -4,13 +4,28 @@ import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { isApproved, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { PHOTO_KEY, type SashSlot } from "@/lib/catalog";
 
-export const HAS_OPENED_SK_PRINT = `EXISTS (
-  SELECT 1 FROM history printed WHERE printed.order_id = j.order_id AND printed.job_id = j.id
-    AND printed.job_revision = j.revision_number
+export function hasOpenedPrint(alias: "j" | "sheet") {
+  return `EXISTS (
+  SELECT 1 FROM history printed WHERE printed.order_id = ${alias}.order_id AND printed.job_id = ${alias}.id
+    AND printed.job_revision = ${alias}.revision_number
     AND printed.event_type = 'print_sk' AND printed.entered_name IS NOT NULL AND printed.print_opened_at IS NOT NULL
 )`;
+}
+export const HAS_OPENED_SK_PRINT = hasOpenedPrint("j");
 export const PRINT_QUEUE_FILTER = `j.production_status = 'cetak' AND NOT ${HAS_OPENED_SK_PRINT}`;
 export const IN_PRODUCTION_FILTER = `j.production_status = 'cetak' AND ${HAS_OPENED_SK_PRINT}`;
+
+export function readPrintBatch(db: DatabaseQueries, userId: number, jobId: string, printId: number) {
+  return db.all<{ id: number; jobId: string; orderId: number; operator: string; opened: number | null; eligible: number }>(
+    `SELECT h.id, h.job_id AS jobId, h.order_id AS orderId, h.entered_name AS operator, h.print_opened_at AS opened,
+       (h.job_revision = j.revision_number AND ${PRINT_QUEUE_FILTER}) AS eligible
+     FROM history first JOIN history h ON (h.id = first.id OR h.print_batch = first.print_batch)
+     LEFT JOIN work_sheets j ON j.id = h.job_id AND j.order_id = h.order_id
+     WHERE first.id = ? AND first.job_id = ? AND first.actor_id = ?
+       AND h.order_id = first.order_id AND h.actor_id = first.actor_id
+       AND h.event_type = 'print_sk' AND h.entered_name IS NOT NULL
+     ORDER BY h.id`, printId, jobId, userId);
+}
 
 export type ProductionJob = {
   id: string;
@@ -51,7 +66,7 @@ export function uploadRestriction(job: Pick<ProductionJob, "requiresDesign" | "s
     return job.status === "diambil" ? "Pesanan sudah diambil." : null;
   }
   if (job.status !== "desain") return "Pekerjaan ini sudah keluar dari antrean desain.";
-  if (!isApproved(job.paymentStatus)) return "Kasir perlu mencatat DP, Lunas, atau Bon Spesial terlebih dahulu.";
+  if (!isApproved(job.paymentStatus)) return "Kasir perlu mencatat DP, Lunas, Bon Spesial, atau Hutang terlebih dahulu.";
   return null;
 }
 

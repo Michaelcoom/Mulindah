@@ -3,8 +3,8 @@
 import { useRef, useState } from "react";
 import { openOperatorPrint, recordReceiptPrint } from "@/app/print-actions";
 
-export function PrintButton({ kind, id, operatorPrint }: {
-  kind: "nota" | "sk"; id: string; operatorPrint?: { id: number; opened: boolean };
+export function PrintButton({ kind, id, operatorPrint, batchRevision }: {
+  kind: "nota" | "sk"; id: string; operatorPrint?: { id: number; opened: boolean }; batchRevision?: number;
 }) {
   const printing = useRef(false);
   const [pending, setPending] = useState(false);
@@ -17,7 +17,7 @@ export function PrintButton({ kind, id, operatorPrint }: {
     setPending(true);
     setError(null);
     try {
-      const result = operatorPrint ? await openOperatorPrint(id, operatorPrint.id) : await recordReceiptPrint(kind, id);
+      const result = operatorPrint ? await openOperatorPrint(id, operatorPrint.id) : await recordReceiptPrint(kind, id, batchRevision);
       if (result.error) {
         setError(result.error);
         return;
@@ -36,7 +36,7 @@ export function PrintButton({ kind, id, operatorPrint }: {
     <>
       {opened ? <p className="text-sm font-semibold text-muted">Dialog cetak sudah dibuka</p> : (
         <button type="button" className="action-primary" disabled={pending} onClick={print}>
-          {pending ? "Menyiapkan…" : kind === "nota" ? "Cetak nota" : "Cetak SK"}
+          {pending ? "Menyiapkan…" : kind === "nota" ? "Cetak nota" : batchRevision !== undefined ? "Cetak semua SK" : "Cetak SK"}
         </button>
       )}
       {error && <p role="alert" className="form-error basis-full">{error}</p>}

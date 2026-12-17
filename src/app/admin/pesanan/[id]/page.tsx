@@ -17,6 +17,7 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
   const [result, billing, products] = await Promise.all([readOrder(id), readInvoice(id), readProductTypes(true)]);
   if (!result) notFound();
   const { order, jobs } = result;
+  const groups = Map.groupBy(jobs, (job) => job.sheetId);
   const invoice = billing?.invoice;
 
   return (
@@ -29,11 +30,13 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
         <input type="hidden" name="revision" value={order.updatedAt} />
         <section aria-label="Pelanggan" className="panel grid gap-3 p-4 sm:grid-cols-2 sm:p-5">
           <TextField name="customer" label="Nama pelanggan" value={order.customerName} max={120} />
-          <TextField name="phone" label="No. HP" value={order.phoneNumber} max={32} type="tel" />
+          <TextField name="phone" label="No. HP (opsional)" value={order.phoneNumber} max={32} type="tel" optional />
         </section>
         {jobs.map((job) => (
           <fieldset key={job.id} className="panel min-w-0 gap-3 p-4 sm:p-5" aria-label={job.id}>
-            <h2 className="mb-3 text-lg font-bold">{job.id}</h2>
+            <h2 className="mb-3 text-lg font-bold">{job.sheetId}
+              {groups.get(job.sheetId)!.length > 1 && ` · Item ${groups.get(job.sheetId)!.indexOf(job) + 1}`}
+            </h2>
             <input type="hidden" name={`${job.id}:revision`} value={job.updatedAt} />
             <ProductFields key={job.updatedAt} job={job} products={products} />
             <div className="mt-3 grid gap-3 sm:grid-cols-[10rem_1fr]">

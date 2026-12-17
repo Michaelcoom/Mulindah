@@ -61,6 +61,7 @@ export function isSideSashModel(model: string | boolean | undefined) {
 
 const catalog: Record<string, CatalogProduct> = {
   foto: { group: "Foto", dimensions: "standard" },
+  "burn-cd": { group: "Media Digital", fields: [choice("paket", "Paket CD", "Set Lengkap", "CD Saja", "Cover+Box")] },
   baliho: { group: LARGE, dimensions: "standard", fields: [art] },
   "x-banner": { group: LARGE, fields: [choice("bahan", "Bahan", "Albatros", "Baliho")] },
   "roll-banner": { group: LARGE, fields: [choice("ukuran", "Ukuran", "60 × 160", "80 × 200")] },

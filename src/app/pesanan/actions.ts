@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth";
-import { reviseJob } from "@/lib/order-corrections";
+import { correctInvoicePrices, reviseJob } from "@/lib/order-corrections";
 import { validCustomerName, validPhoneNumber } from "@/lib/form-values";
 import { createInvoice, createOrder, OrderInputError, readNonnegativeInteger, readOrder, updatePayment, type WorkItem } from "@/lib/orders";
 
@@ -55,7 +55,7 @@ export async function saveOrder(_state: OrderFormState, form: FormData): Promise
   const key = text(form.get("requestKey"));
   if (!validCustomerName(name)) return { error: "Isi nama pelanggan, maksimal 120 karakter." };
   if (!validPhoneNumber(phone)) {
-    return { error: "Isi nomor HP pelanggan yang valid." };
+    return { error: "Masukkan nomor HP yang valid atau kosongkan kolom ini." };
   }
   if (!/^[a-f0-9-]{36}$/.test(key)) return { error: "Muat ulang halaman sebelum membuat pesanan." };
 
@@ -103,6 +103,23 @@ export async function saveInvoice(orderId: number, _state: OrderFormState, form:
   refreshOrders(orderId);
   revalidatePath("/rekap");
   redirect(`/pesanan/${orderId}`);
+}
+
+export async function saveInvoicePrices(orderId: number, _state: OrderFormState, form: FormData): Promise<OrderFormState> {
+  const user = await requireRole("kasir", "admin");
+  if (!Number.isSafeInteger(orderId) || orderId < 1) notFound();
+  try {
+    await correctInvoicePrices(user.id, orderId, form);
+  } catch (error) {
+    if (error instanceof OrderInputError) return { error: error.message };
+    throw error;
+  }
+  refreshOrders(orderId);
+  revalidatePath("/rekap");
+  revalidatePath("/admin/riwayat");
+  revalidatePath(`/admin/pesanan/${orderId}`);
+  revalidatePath("/nota/[id]/cetak", "page");
+  return { error: null };
 }
 
 export async function savePayment(orderId: number, _state: OrderFormState, form: FormData): Promise<OrderFormState> {

@@ -12,7 +12,7 @@ export async function setRecapHidden(invoice: boolean, id: number, hide: boolean
   const db = await getDatabase();
   const sql = invoice
     ? "UPDATE invoices SET recap_hidden_by = ? WHERE id = ?"
-    : "UPDATE payment_transactions SET recap_hidden_by = ? WHERE id = ?";
-  await db.run(sql, hide ? admin.id : null, invoice ? invoiceId : id);
+    : "UPDATE payment_transactions SET recap_hidden_by = ? WHERE invoice_id = ? AND id = ?";
+  await db.run(sql, hide ? admin.id : null, invoiceId, ...(invoice ? [] : [id]));
   revalidatePath("/rekap");
 }

@@ -71,8 +71,8 @@ async function seedDemo(db) {
       if (!type) continue;
       const option = order.option ? await tx.value("SELECT id FROM product_options WHERE product_type_id = ? AND name = ?", type, order.option) : undefined;
       const date = now - index * 3600000;
-      const { lastInsertRowid } = await tx.run(`INSERT INTO orders (customer_name, phone_number, created_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?)`, order.name, `080000000${number}`, designer, date, date);
+      const { lastInsertRowid } = await tx.run(`INSERT INTO orders (id, customer_name, phone_number, created_by, created_at, updated_at)
+        VALUES ((SELECT id FROM next_order_id), ?, ?, ?, ?, ?)`, order.name, `080000000${number}`, designer, date, date);
       const orderId = Number(lastInsertRowid);
       await tx.run(`INSERT INTO jobs (id, order_id, product_type_id, product_option_id, width, height,
         quantity, production_status, designer_username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

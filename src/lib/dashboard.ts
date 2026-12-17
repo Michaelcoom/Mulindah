@@ -7,6 +7,7 @@ import type { DashboardRole } from "@/lib/roles";
 
 type QueueJob = {
   id: string;
+  memberIds: string;
   orderId: number;
   customer: string;
   product: string;
@@ -19,10 +20,10 @@ type QueueJob = {
   printedBy: string | null;
 };
 
-const PAID_OR_APPROVED = "i.effective_status IN ('dp', 'dibayar', 'bon_spesial')";
+const PAID_OR_APPROVED = "i.effective_status IN ('dp', 'dibayar', 'bon_spesial', 'hutang')";
 const NEEDS_APPROVAL = "(i.effective_status IS NULL OR i.effective_status = 'belum_bayar')";
 const READY_FOR_PICKUP = "j.production_status = 'selesai' AND i.effective_status IN ('dibayar', 'bon_spesial')";
-const PRINT_QUEUE_SIZE = `SELECT COUNT(*) FROM jobs j WHERE ${PRINT_QUEUE_FILTER}`;
+const PRINT_QUEUE_SIZE = `SELECT COUNT(*) FROM work_sheets j WHERE ${PRINT_QUEUE_FILTER}`;
 
 const METRICS = {
   noInvoice: {
@@ -31,17 +32,17 @@ const METRICS = {
   },
   awaitingApproval: {
     label: "Menunggu persetujuan", unit: "SK",
-    sql: `SELECT COUNT(*) FROM jobs j LEFT JOIN invoice_status i ON i.order_id = j.order_id
+    sql: `SELECT COUNT(*) FROM work_sheets j LEFT JOIN invoice_status i ON i.order_id = j.order_id
       WHERE j.production_status = 'desain' AND ${NEEDS_APPROVAL}`,
   },
   readyDesign: {
     label: "Siap desain", unit: "SK",
-    sql: `SELECT COUNT(*) FROM jobs j JOIN invoice_status i ON i.order_id = j.order_id
+    sql: `SELECT COUNT(*) FROM work_sheets j JOIN invoice_status i ON i.order_id = j.order_id
       WHERE j.production_status = 'desain' AND ${PAID_OR_APPROVED}`,
   },
   readyFilePrint: {
     label: "Desain jadi dalam antrean cetak", unit: "SK",
-    sql: `SELECT COUNT(*) FROM jobs j JOIN product_types p ON p.id = j.product_type_id
+    sql: `SELECT COUNT(*) FROM work_sheets j JOIN product_types p ON p.id = j.product_type_id
       WHERE ${PRINT_QUEUE_FILTER} AND j.direct_to_print = 1 AND p.catalog_key IS NOT 'foto'`,
   },
   print: {
@@ -50,21 +51,22 @@ const METRICS = {
   },
   noFile: {
     label: "File belum ada", unit: "SK",
-    sql: `SELECT COUNT(*) FROM jobs j WHERE ${PRINT_QUEUE_FILTER} AND NOT EXISTS (
-      SELECT 1 FROM job_files f WHERE f.job_id = j.id AND f.replaced_at IS NULL AND f.pickup_removed_at IS NULL AND f.sash_slot IS NULL
+    sql: `SELECT COUNT(*) FROM work_sheets j WHERE ${PRINT_QUEUE_FILTER} AND NOT EXISTS (
+      SELECT 1 FROM job_files f WHERE f.job_id IN (SELECT value FROM json_each(j.member_ids))
+        AND f.replaced_at IS NULL AND f.pickup_removed_at IS NULL AND f.sash_slot IS NULL
     )`,
   },
   finished: {
     label: "Selesai dicetak", unit: "SK",
-    sql: "SELECT COUNT(*) FROM jobs WHERE production_status = 'selesai'",
+    sql: "SELECT COUNT(*) FROM work_sheets WHERE production_status = 'selesai'",
   },
   readyPickup: {
     label: "Siap diambil", unit: "SK",
-    sql: `SELECT COUNT(*) FROM jobs j JOIN invoice_status i ON i.order_id = j.order_id WHERE ${READY_FOR_PICKUP}`,
+    sql: `SELECT COUNT(*) FROM work_sheets j JOIN invoice_status i ON i.order_id = j.order_id WHERE ${READY_FOR_PICKUP}`,
   },
   needsPaymentAtPickup: {
     label: "Menunggu pelunasan", unit: "SK selesai",
-    sql: `SELECT COUNT(*) FROM jobs j LEFT JOIN invoice_status i ON i.order_id = j.order_id
+    sql: `SELECT COUNT(*) FROM work_sheets j LEFT JOIN invoice_status i ON i.order_id = j.order_id
       WHERE j.production_status = 'selesai' AND (i.effective_status IS NULL OR i.effective_status NOT IN ('dibayar', 'bon_spesial'))`,
   },
 };
@@ -110,10 +112,10 @@ export async function readDashboard(role: DashboardRole, page: number, photograp
     `SELECT (${HISTORY_CURSOR}) AS cursor${counts.length ? ", " + counts.join(", ") : ""}`);
   const paged = role !== "admin";
   const size = paged ? 20 : 8;
-  const readJobs = db.all<QueueJob>(`SELECT j.id, j.order_id AS orderId, o.customer_name AS customer, p.name AS product, opt.name AS "option",
+  const readJobs = db.all<QueueJob>(`SELECT j.id, j.member_ids AS memberIds, j.order_id AS orderId, o.customer_name AS customer, p.name AS product, opt.name AS "option",
       j.quantity, CASE WHEN j.direct_to_print = 1 THEN 0 ELSE p.requires_design END AS requiresDesign,
       p.catalog_key AS catalogKey, j.production_status AS productionStatus, i.effective_status AS paymentStatus, j.printed_by AS printedBy
-    FROM jobs j
+    FROM work_sheets j
     JOIN orders o ON o.id = j.order_id
     JOIN product_types p ON p.id = j.product_type_id
     LEFT JOIN product_options opt ON opt.id = j.product_option_id
@@ -127,10 +129,10 @@ export async function readDashboard(role: DashboardRole, page: number, photograp
     key, label: METRICS[key].label, unit: METRICS[key].unit, value: summary![key],
   }));
   return { view, metrics, cursor: summary!.cursor, printQueueSize: role === "cetak" ? summary!.print : undefined,
-    jobs: jobs.slice(0, size), hasNext: jobs.length > size };
+    jobs: jobs.slice(0, size).map((job) => ({ ...job, memberIds: JSON.parse(job.memberIds) as string[] })), hasNext: jobs.length > size };
 }
 
-const HISTORY_CURSOR = "SELECT COALESCE(MAX(id), 0) FROM history";
+const HISTORY_CURSOR = "SELECT id - 1 FROM next_history_id";
 
 export async function readQueueArrivals(role: "designer" | "kasir" | "cetak", username: string, after: number) {
   // Initial SKs from the same order need just one nota. Approval is an edge,
@@ -141,11 +143,12 @@ export async function readQueueArrivals(role: "designer" | "kasir" | "cetak", us
         AND NOT EXISTS (SELECT 1 FROM invoice_status i WHERE i.order_id = h.order_id)`,
     designer: `SELECT DISTINCT h.order_id AS id FROM history h JOIN invoice_status i ON i.order_id = h.order_id
       WHERE h.id > ? AND h.event_type = 'payment_status'
-        AND (h.from_value IS NULL OR h.from_value = 'belum_bayar') AND h.to_value IN ('dp', 'dibayar', 'bon_spesial')
+        AND (h.from_value IS NULL OR h.from_value = 'belum_bayar') AND h.to_value IN ('dp', 'dibayar', 'bon_spesial', 'hutang')
         AND ${PAID_OR_APPROVED} AND EXISTS (
           SELECT 1 FROM jobs j WHERE j.order_id = h.order_id AND j.designer_username = ? COLLATE NOCASE
         )`,
-    cetak: `SELECT DISTINCT j.id FROM history h JOIN jobs j ON j.id = h.job_id AND j.order_id = h.order_id
+    cetak: `SELECT DISTINCT j.id FROM history h JOIN jobs item ON item.id = h.job_id AND item.order_id = h.order_id
+      JOIN work_sheets j ON j.id = COALESCE(item.sheet_id, item.id)
       WHERE h.id > ? AND h.event_type = 'production_status' AND h.to_value = 'cetak' AND ${PRINT_QUEUE_FILTER}`,
   };
   const queueSize = role === "cetak" ? `, (${PRINT_QUEUE_SIZE}) AS queueSize` : "";

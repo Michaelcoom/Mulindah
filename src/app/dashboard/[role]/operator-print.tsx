@@ -34,6 +34,10 @@ export function OperatorPrint({ jobId, names }: { jobId: string; names: string[]
               </datalist>
             )}
           </div>
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" name="all" defaultChecked />
+            Cetak semua SK yang siap untuk pesanan ini
+          </label>
           {state.error && <p role="alert" className="form-error">{state.error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className="action-secondary" disabled={pending} onClick={() => dialog.current?.close()}>Batal</button>

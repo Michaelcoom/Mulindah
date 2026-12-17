@@ -19,8 +19,8 @@ export function EditJobForm({ job, products, order, customerLocked }: {
           <label className="grid gap-1.5 text-sm font-semibold">Nama pelanggan
             <input className="field-control" name="customer" required maxLength={120} readOnly={customerLocked} defaultValue={order.customerName} />
           </label>
-          <label className="grid gap-1.5 text-sm font-semibold">No. HP
-            <input className="field-control" name="phone" type="tel" required maxLength={32} readOnly={customerLocked} defaultValue={order.phoneNumber} />
+          <label className="grid gap-1.5 text-sm font-semibold">No. HP (opsional)
+            <input className="field-control" name="phone" type="tel" maxLength={32} readOnly={customerLocked} defaultValue={order.phoneNumber} />
           </label>
         </div>
         <ProductFields job={job} products={products} />

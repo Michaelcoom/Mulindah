@@ -160,6 +160,21 @@ export async function queuePickupFileDeletion(db: DatabaseQueries, jobId: string
     WHERE job_id = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL`, at, jobId);
 }
 
+export async function removeDeletedOrderFiles(orderId: number) {
+  const db = await getDatabase();
+  const files = await db.all<StoredLocation & { jobId: string }>(
+    `SELECT job_id AS jobId, storage_name AS storageName, original_name AS name
+     FROM pending_order_files WHERE order_id = ?`, orderId);
+  const results = await Promise.allSettled(files.map(async (file) => {
+    await deleteStoredFile(file.jobId, file);
+    await db.run("DELETE FROM pending_order_files WHERE order_id = ? AND job_id = ? AND storage_name = ?",
+      orderId, file.jobId, file.storageName);
+  }));
+  for (const result of results) {
+    if (result.status === "rejected") console.error("Could not remove an order upload:", result.reason);
+  }
+}
+
 export async function deletePickupFiles(jobIds: string[]) {
   if (!jobIds.length) return true;
   try {
@@ -179,7 +194,8 @@ export async function deletePickupFiles(jobIds: string[]) {
     });
     if (deleted.length) {
       await db.run(`UPDATE job_files SET deleted_at = ?
-        WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`, Date.now(), JSON.stringify(deleted));
+        WHERE id IN (SELECT value FROM json_each(?)) AND job_id IN (SELECT value FROM json_each(?))
+        AND deleted_at IS NULL`, Date.now(), JSON.stringify(deleted), JSON.stringify(jobIds));
     }
     return deleted.length === pending.length;
   } catch (error) {

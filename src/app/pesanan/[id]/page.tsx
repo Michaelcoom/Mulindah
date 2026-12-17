@@ -15,6 +15,8 @@ import { jobSpecificationRows } from "@/lib/job-specification-rows";
 import { isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS } from "@/lib/catalog";
 import { canCreateOrders } from "@/lib/roles";
 import { canReviseJob } from "@/lib/order-corrections";
+import { deletionVersion } from "@/lib/order-deletion";
+import { DeleteOrderButton } from "./delete-order-button";
 
 export const metadata: Metadata = { title: "Detail pesanan" };
 
@@ -33,7 +35,12 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   const canManageFiles = user.role === "admin" || canCreateOrders(user.role);
   const files = canManageFiles ? await readActiveFiles(jobs.map((job) => job.id)) : null;
   const invoice = billing?.invoice;
-  const invoiceJobs = jobs.map(({ id, product, option, quantity }) => ({ id, product, option, quantity }));
+  const groups = Map.groupBy(jobs, (job) => job.sheetId);
+  const invoiceJobs = jobs.map((job) => {
+    const { id, sheetId, product, option, quantity } = job;
+    const lines = groups.get(sheetId)!;
+    return { id, sheetId, product, option, quantity, price: billing?.prices.get(id), item: lines.length > 1 ? lines.indexOf(job) + 1 : null };
+  });
 
   return (
     <>
@@ -48,6 +55,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
             <>
               <Link href={`/admin/pesanan/${order.id}`} className="action-secondary">Koreksi pesanan</Link>
               <Link href={`/admin/riwayat?pesanan=${order.id}`} className="action-secondary">Riwayat pesanan</Link>
+              <DeleteOrderButton id={order.id} number={formatOrderNumber(order.id)} customer={order.customerName}
+                count={groups.size} paid={invoice?.paid ?? previous?.paid ?? 0} version={deletionVersion(result)} />
             </>
           )}
         </div>
@@ -56,7 +65,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
             <p className="text-sm font-semibold text-muted">Pesanan {formatOrderNumber(order.id)}</p>
             <h1 className="mt-1.5 text-3xl font-bold tracking-tight wrap-anywhere sm:text-4xl">{order.customerName}</h1>
             <p className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
-              <span>No. HP {order.phoneNumber}</span>
+              {order.phoneNumber && <span>No. HP {order.phoneNumber}</span>}
               <time dateTime={new Date(order.createdAt).toISOString()}>{formatDate(order.createdAt)}</time>
             </p>
           </div>
@@ -65,10 +74,15 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
 
         <div className={`mt-6 grid items-start gap-5 ${canManageNota ? "lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]" : ""}`}>
           <section className="panel min-w-0 overflow-hidden" aria-labelledby="jobs-heading">
-            <h2 id="jobs-heading" className="border-b border-line px-4 py-4 text-xl font-bold sm:px-5">Surat kerja</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-4 sm:px-5">
+              <h2 id="jobs-heading" className="text-xl font-bold">Surat kerja</h2>
+              {canManageNota && groups.size > 1 && (
+                <Link className="action-secondary" href={`/sk/${jobs[0].sheetId}/cetak?semua=1`}>Pratinjau semua SK ({groups.size})</Link>
+              )}
+            </div>
             {jobs.length ? (
               <ul className="divide-y divide-line">
-                {jobs.map((job) => {
+                {jobs.map((job, index) => {
                   const price = billing?.prices.get(job.id);
                   const activeFiles = files?.get(job.id) ?? [];
                   const jobFiles = activeFiles.filter((file) => file.sashSlot === null);
@@ -84,7 +98,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                     <li key={job.id} className="grid gap-3 px-4 py-4 sm:px-5">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                          <p className="text-sm font-semibold text-muted">{job.id}</p>
+                          <p className="text-sm font-semibold text-muted">{job.sheetId}{invoiceJobs[index].item && ` · Item ${invoiceJobs[index].item}`}</p>
                           <h3 className="mt-0.5 text-lg font-bold">{job.product}{job.option && ` · ${job.option}`}</h3>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -114,7 +128,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                       {canManageNota && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           {price !== undefined && <p className="text-sm text-muted">{formatRupiah(price)} per unit · <strong className="text-ink">{formatRupiah(price * job.quantity)}</strong></p>}
-                          <Link className="text-sm font-semibold text-accent hover:underline" href={`/sk/${job.id}/cetak`}>Pratinjau SK</Link>
+                          {job.sheetId === job.id && <Link className="text-sm font-semibold text-accent hover:underline" href={`/sk/${job.sheetId}/cetak`}>Pratinjau SK</Link>}
                         </div>
                       )}
                       {files && (job.productionStatus !== "diambil" || jobFiles.length > 0) && (
@@ -144,11 +158,11 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                   <div className="flex justify-between gap-2"><dt className="text-muted">Total nota</dt><dd className="font-semibold">{formatRupiah(invoice.total)}</dd></div>
                   <div className="flex justify-between gap-2"><dt className="text-muted">{invoice.paymentStatus === "dp" ? "Uang muka (DP)" : "Dibayar"}</dt><dd className="font-semibold">{formatRupiah(invoice.paid)}</dd></div>
                   {invoice.paymentStatus === "bon_spesial" && <div className="flex justify-between gap-2"><dt className="text-muted">Bon Spesial</dt><dd className="font-semibold">{formatRupiah(invoice.total - invoice.paid)}</dd></div>}
-                  <div className="flex justify-between gap-2"><dt className="text-muted">Sisa pembayaran</dt><dd className="font-semibold">{formatRupiah(invoice.paymentStatus === "bon_spesial" ? 0 : invoice.total - invoice.paid)}</dd></div>
+                  <div className="flex justify-between gap-2"><dt className="text-muted">Sisa pembayaran</dt><dd className="font-semibold">{formatRupiah(invoice.paymentStatus === "bon_spesial" ? 0 : Math.max(0, invoice.total - invoice.paid))}</dd></div>
+                  {invoice.paid > invoice.total && <div className="flex justify-between gap-2"><dt className="text-muted">Kelebihan pembayaran</dt><dd className="font-semibold">{formatRupiah(invoice.paid - invoice.total)}</dd></div>}
                   <div className="flex justify-between gap-2"><dt className="text-muted">Jenis pembayaran</dt><dd className="font-semibold">{invoice.paymentMethod ? PAYMENT_METHOD[invoice.paymentMethod] : "—"}</dd></div>
                 </dl>
               )}
-              {invoice && <h3 className="mb-3 font-semibold">Perbarui pembayaran</h3>}
               {jobs.length ? <InvoiceForm key={invoice?.updatedAt ?? order.updatedAt} orderId={order.id} orderRevision={order.updatedAt}
                   jobs={invoiceJobs} invoice={invoice} previous={previous} />
                 : <p className="text-muted">Tambahkan surat kerja untuk membuat nota.</p>}

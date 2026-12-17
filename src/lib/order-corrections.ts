@@ -2,9 +2,9 @@ import "server-only";
 
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { formText, validCustomerName, validPhoneNumber } from "@/lib/form-values";
-import { recordHistory } from "@/lib/history";
-import { cashStatus, isApproved, isSettled, PAYMENT_METHOD, PRODUCTION_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
-import { canSelectProduct, OrderInputError, readInvoice, readJobSpecifications, readNonnegativeInteger, readOrder, readProductTypes, validDimensions, type Job, type ProductType } from "@/lib/orders";
+import { insertHistory, recordHistory } from "@/lib/history";
+import { cashMethod, cashStatus, isApproved, isSettled, PAYMENT_METHOD, PRODUCTION_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
+import { canSelectProduct, OrderInputError, readInvoice, readInvoicePrices, readJobSpecifications, readNonnegativeInteger, readOrder, readProductTypes, validDimensions, type Job, type ProductType } from "@/lib/orders";
 import { isUsername } from "@/lib/password";
 import { deletePickupFiles, queuePickupFileDeletion } from "@/lib/production-files";
 import { paymentChanges } from "@/lib/transaction-recap";
@@ -26,6 +26,22 @@ function checkRevision(value: FormDataEntryValue | null, expected: number) {
   if (readNonnegativeInteger(value) !== expected) {
     throw new OrderInputError("Pesanan sudah berubah. Muat ulang halaman untuk melihat data terbaru.");
   }
+}
+
+// A change to any item invalidates unprinted previews, including a preview
+// opened from a different item in the same group. Never reassign a printed QR.
+async function regroupOpenSheets(db: DatabaseQueries, jobs: Job[]) {
+  const locked = new Set(jobs.filter((job) => job.printOpened || job.productionStatus === "selesai" || job.productionStatus === "diambil")
+    .map((job) => job.sheetId));
+  const open = jobs.filter((job) => !locked.has(job.sheetId));
+  if (!open.length) return;
+  await db.run(`WITH editable AS (
+      SELECT id, product_type_id, sheet_id FROM jobs WHERE id IN (SELECT value FROM json_each(?))
+    )
+    UPDATE jobs SET sheet_id = CASE WHEN sheet_id IS NOT NULL THEN (
+      SELECT MIN(e.id) FROM editable e WHERE e.sheet_id IS NOT NULL AND e.product_type_id = jobs.product_type_id
+    ) END, revision_number = revision_number + 1
+    WHERE id IN (SELECT id FROM editable)`, JSON.stringify(open.map((job) => job.id)));
 }
 
 function readJobEdit(job: Job, form: FormData, products: ProductType[]) {
@@ -127,28 +143,80 @@ export async function reviseJob(user: SessionUser, orderId: number, jobId: strin
     const status = direct ? "cetak" : "desain";
     await tx.run(`UPDATE jobs SET product_type_id = ?, product_option_id = ?, width = ?, height = ?, dimension_unit = ?,
       quantity = ?, notes = ?, specifications = ?, has_dimensions = ?, direct_to_print = ?, production_status = ?,
-      printed_by = NULL, printed_at = NULL, updated_at = ?, revision_number = revision_number + 1 WHERE id = ?`,
+      printed_by = NULL, printed_at = NULL, updated_at = ? WHERE id = ?`,
       type.id, option?.id ?? null, width, height, unit, quantity, notes, JSON.stringify(specifications),
       Number(hasDimensions), Number(direct), status, at, jobId);
+    await regroupOpenSheets(tx, jobs);
     await tx.run("UPDATE orders SET customer_name = ?, phone_number = ?, updated_at = ? WHERE id = ?", customerName, phoneNumber, at, orderId);
     await recordHistory(tx, { actorId: user.id, orderId, jobId, type: "production_status", from: job.productionStatus, to: status, reason, at });
     return order.invoiceId;
   });
 }
 
-function readCorrectedPayment(form: FormData, total: number, previous: PaymentStatus, previousMethod: PaymentMethod | null) {
+export async function correctInvoicePrices(actorId: number, orderId: number, form: FormData) {
+  await (await getDatabase()).transaction(async (db) => {
+    const billing = await readInvoice(orderId, db);
+    if (!billing || billing.invoice.id !== form.get("invoiceId")) {
+      throw new OrderInputError("Nota sudah berubah. Muat ulang halaman untuk melihat nota terbaru.");
+    }
+    const { invoice, prices } = billing;
+    checkRevision(form.get("revision"), invoice.updatedAt);
+    const jobs = await db.all<{ id: string; quantity: number; revision: number }>(
+      `SELECT j.id, j.quantity, o.updated_at AS revision FROM jobs j JOIN orders o ON o.id = j.order_id
+       WHERE j.order_id = ?`, orderId);
+    if (!jobs.length) throw new OrderInputError("Nota tidak memiliki surat kerja.");
+    checkRevision(form.get("orderRevision"), jobs[0].revision);
+    const { items, total } = readInvoicePrices(jobs, form);
+    const changed = items.filter((item) => prices.get(item.id) !== item.price);
+    if (!changed.length) throw new OrderInputError("Belum ada perubahan harga.");
+
+    // Reprice the invoice only. No payment or refund is recorded here.
+    const { paid, paymentStatus: previous } = invoice;
+    let status = previous;
+    if (paid > 0 && paid >= total) status = "dibayar";
+    else if (previous === "dibayar" && paid < total) status = paid > 0 ? "dp" : "belum_bayar";
+    const at = Math.max(Date.now(), jobs[0].revision + 1, invoice.updatedAt + 1);
+    const context = { actorId, orderId, at, reason: `Edit nota ${invoice.id}` };
+    await db.batch([
+      ...changed.flatMap(({ id, price }) => [
+        { sql: upsertPrice, args: [invoice.id, id, orderId, price] },
+        insertHistory({ ...context, jobId: id, type: "admin_edit",
+          from: JSON.stringify({ price: prices.get(id) ?? null }), to: JSON.stringify({ price }) }),
+      ]),
+      {
+        sql: `UPDATE invoices SET total_amount = ?, paid_amount = ?, excess_paid = ?, payment_status = ?,
+          bon_spesial = ?, updated_at = ? WHERE id = ?`,
+        args: [total, Math.min(paid, total), Math.max(0, paid - total), cashStatus(status, paid),
+          Number(status === "bon_spesial"), at, invoice.id],
+      },
+      { sql: "UPDATE orders SET updated_at = ? WHERE id = ?", args: [at, orderId] },
+      ...(status === previous ? [] : [insertHistory({ ...context, type: "payment_status", from: previous, to: status })]),
+    ]);
+  });
+}
+
+const upsertPrice = `INSERT INTO invoice_items (invoice_id, job_id, order_id, unit_price) VALUES (?,?,?,?)
+  ON CONFLICT(invoice_id, job_id) DO UPDATE SET unit_price = excluded.unit_price`;
+
+function readCorrectedPayment(form: FormData, total: number, previous: PaymentStatus, previousMethod: PaymentMethod | null, previousPaid: number) {
   const paid = readNonnegativeInteger(form.get("paid"));
   const method = formText(form.get("method"));
   if (!Number.isSafeInteger(total)) throw new OrderInputError("Total nota terlalu besar.");
-  if (paid === null || paid > total) throw new OrderInputError("Jumlah dibayar harus antara Rp0 dan total nota.");
+  if (paid === null || (paid > total && paid !== previousPaid)) throw new OrderInputError("Jumlah dibayar harus antara Rp0 dan total nota.");
   if ((method && !Object.hasOwn(PAYMENT_METHOD, method)) || (method === "transfer" && previousMethod !== "transfer") || (paid > 0 && !method)) {
     throw new OrderInputError("Pilih jenis pembayaran untuk jumlah yang telah dibayar.");
   }
 
   let status: PaymentStatus = "belum_bayar";
-  if (paid > 0) status = paid === total ? "dibayar" : "dp";
+  if (paid > 0) status = paid >= total ? "dibayar" : "dp";
   if (total === 0 && previous === "dibayar") status = "dibayar";
-  if (form.get("bonSpesial") === "on" && (paid < total || total === 0)) status = "bon_spesial";
+  if (form.get("bonSpesial") === "on" && (paid < total || (total === 0 && !paid))) status = "bon_spesial";
+  if (method === "hutang") {
+    if (paid || form.get("bonSpesial") === "on") {
+      throw new OrderInputError("Hutang hanya berlaku jika jumlah dibayar Rp0 dan Bon Spesial tidak dipilih.");
+    }
+    status = "hutang";
+  }
   return { total, paid, method: (method || null) as PaymentMethod | null, status };
 }
 
@@ -172,13 +240,19 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
     const products = await readProductTypes(true, db);
     const lines = jobs.map((job) => readCorrection(job, form, products, Boolean(invoice)));
     const total = lines.reduce((sum, line) => sum + line.quantity * (line.price ?? 0), 0);
-    const payment = invoice ? readCorrectedPayment(form, total, invoice.paymentStatus, invoice.paymentMethod) : null;
+    const payment = invoice ? readCorrectedPayment(form, total, invoice.paymentStatus, invoice.paymentMethod, invoice.paid) : null;
     const paymentStatus = payment?.status ?? null;
+    if (paymentStatus === "hutang" && invoice?.paid) {
+      throw new OrderInputError("Nota yang sudah menerima pembayaran tidak dapat diubah menjadi Hutang.");
+    }
     for (const line of lines) {
       const { job, status, type } = line;
       const movesToPrint = status === "cetak" && (status !== job.productionStatus || type.id !== job.productTypeId);
       if (movesToPrint && !line.direct && !isApproved(paymentStatus)) {
-        throw new OrderInputError(`Catat DP atau pelunasan sebelum memindahkan ${job.id} ke antrean cetak.`);
+        throw new OrderInputError(`Catat DP, Lunas, Bon Spesial, atau Hutang sebelum memindahkan ${job.id} ke antrean cetak.`);
+      }
+      if (status === "diambil" && paymentStatus === "hutang" && (status !== job.productionStatus || invoice?.paymentStatus !== "hutang")) {
+        throw new OrderInputError(`Lunasi Hutang sebelum pengambilan ${job.id}.`);
       }
       if (status === "diambil" && status !== job.productionStatus && !isSettled(paymentStatus) && !reason) {
         throw new OrderInputError(`Isi alasan pengambilan tanpa pelunasan untuk ${job.id}.`);
@@ -192,8 +266,6 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
       dimension_unit = ?, quantity = ?, production_status = ?, designer_username = ?, printed_by = ?, printed_at = ?, updated_at = ?,
       has_dimensions = ?, direct_to_print = ?, notes = ?, specifications = ?
       WHERE id = ?`;
-    const upsertPrice = `INSERT INTO invoice_items (invoice_id, job_id, order_id, unit_price) VALUES (?,?,?,?)
-      ON CONFLICT(invoice_id, job_id) DO UPDATE SET unit_price = excluded.unit_price`;
 
     for (const line of lines) {
       const { job, type, option, width, height, unit, quantity, status, designer, price, notes, specifications, hasDimensions, direct } = line;
@@ -230,8 +302,9 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
         await recordHistory(db, { ...context, type: "payment_status", from: invoice.paymentStatus, to: payment.status });
       }
       if (statusChanged || detailChanged) {
-        await db.run("UPDATE invoices SET total_amount = ?, paid_amount = ?, payment_method = ?, payment_status = ?, bon_spesial = ?, updated_at = ? WHERE id = ?",
-          payment.total, payment.paid, payment.method, cashStatus(payment.status, payment.paid), Number(payment.status === "bon_spesial"), at, invoice.id);
+        await db.run("UPDATE invoices SET total_amount = ?, paid_amount = ?, excess_paid = ?, payment_method = ?, payment_status = ?, bon_spesial = ?, hutang = ?, updated_at = ? WHERE id = ?",
+          payment.total, Math.min(payment.paid, total), Math.max(0, payment.paid - total), cashMethod(payment.method), cashStatus(payment.status, payment.paid),
+          Number(payment.status === "bon_spesial"), Number(payment.status === "hutang"), at, invoice.id);
         await db.batch(paymentChanges({
           invoiceId: invoice.id, actorId, amount: payment.paid - invoice.paid, method: payment.method, at, adjustment: true,
         }));
@@ -240,6 +313,7 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
     }
 
     if (changed) {
+      await regroupOpenSheets(db, jobs);
       await db.run("UPDATE orders SET customer_name = ?, phone_number = ?, updated_at = ? WHERE id = ?", customerName, phoneNumber, at, orderId);
     }
     return { changed, pickedUpJobs: lines.filter(({ status }) => status === "diambil").map(({ job }) => job.id) };

@@ -21,7 +21,7 @@ export default async function EditJobPage({ params, searchParams }: {
       <WorkspaceHeader user={user} page="orders" />
       <main className="page-wrap max-w-4xl">
         <Link href={`/pesanan/${orderId}`} className="text-sm font-semibold text-accent hover:underline">Kembali ke pesanan</Link>
-        <h1 className="my-5 text-2xl font-bold">Edit {job.id}</h1>
+        <h1 className="my-5 text-2xl font-bold">Edit {job.sheetId}</h1>
         <EditJobForm job={job} order={result.order} products={products.filter((product) => canSelectProduct(user, product))}
           customerLocked={result.jobs.some((item) => !canReviseJob(user, result.order.createdBy, item))} />
       </main>

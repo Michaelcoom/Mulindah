@@ -102,13 +102,13 @@ export function ScanPanel({ canOverride, continuousCamera }: { canOverride: bool
           </button>
           {cameraError && <p role="alert" className="form-error basis-full">{cameraError}</p>}
           <div className="grid min-w-0 flex-1 basis-52 gap-1.5">
-            <label htmlFor="scan-id" className="text-sm font-bold">SKid</label>
+            <label htmlFor="scan-id" className="text-sm font-bold">{continuousCamera ? "SKid" : "Nomor nota atau SKid"}</label>
             <input id="scan-id" ref={scanner} autoFocus required maxLength={64} autoComplete="off"
               autoCapitalize="characters" spellCheck={false} onBlur={restoreEmptyFocus}
               className="field-control min-h-12 font-mono" placeholder="SK-000001-001" />
           </div>
           <button type="submit" className="action-secondary min-h-12">Proses scan</button>
-          <p className="basis-full text-sm text-muted">Gunakan pemindai USB, atau ketik SKid lalu tekan Enter.</p>
+          <p className="basis-full text-sm text-muted">Gunakan pemindai USB, atau ketik nomor lalu tekan Enter.</p>
         </form>
       )}
       {pending > 0 && <p role="status" className="mt-4 text-sm font-semibold text-muted">Memproses scan…</p>}
@@ -124,7 +124,7 @@ export function ScanPanel({ canOverride, continuousCamera }: { canOverride: bool
           {result.status === "payment" && (
             <div className="mt-4 grid justify-items-start gap-4">
               <Link href={`/pesanan/${result.orderId}`} className="action-secondary">Buka pembayaran</Link>
-              {canOverride && <OverrideForm key={result.id} jobId={result.id} onResult={finishOverride} />}
+              {canOverride && !result.mustPay && <OverrideForm key={result.id} jobId={result.id} onResult={finishOverride} />}
             </div>
           )}
         </section>

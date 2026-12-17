@@ -7,5 +7,5 @@ export function validCustomerName(value: string): boolean {
 }
 
 export function validPhoneNumber(value: string): boolean {
-  return value.length <= 32 && /^\+?[\d ()-]+$/.test(value) && value.replace(/\D/g, "").length >= 5;
+  return value === "" || (value.length <= 32 && /^\+?[\d ()-]+$/.test(value) && value.replace(/\D/g, "").length >= 5);
 }

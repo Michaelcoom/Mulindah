@@ -255,6 +255,10 @@ select.field-control {
 }
 
 @media screen {
+  .receipt-sheet + .receipt-sheet {
+    margin-top: 1rem;
+  }
+
   .receipt-sheet {
     border: 1px solid var(--color-line);
     box-shadow: 0 8px 24px #593c151c;
@@ -368,5 +372,9 @@ select.field-control {
     page: receipt;
     margin: 0;
     color: black;
+  }
+
+  .receipt-sheet + .receipt-sheet {
+    break-before: page;
   }
 }

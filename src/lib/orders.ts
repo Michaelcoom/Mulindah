@@ -2,9 +2,9 @@ import "server-only";
 
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { insertHistory } from "@/lib/history";
-import { cashStatus, PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
+import { cashMethod, cashStatus, PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { paymentChanges } from "@/lib/transaction-recap";
-import { HAS_OPENED_SK_PRINT } from "@/lib/production";
+import { hasOpenedPrint, HAS_OPENED_SK_PRINT } from "@/lib/production";
 import type { SessionUser } from "@/lib/auth";
 import { catalogProduct, choiceOptions, fieldVisible, goesToPrint, normalizeSashModel, PHOTO_KEY, PRINT_POSITIONS, SASH_KEY, SASH_SLOTS,
   STAMP_COLORS, STAMP_COLOR_KEYS, type CatalogValues, type JobSpecifications, type PrintSize } from "@/lib/catalog";
@@ -41,6 +41,7 @@ type Order = OrderSummary & { phoneNumber: string; updatedAt: number; createdBy:
 
 export type Job = {
   id: string;
+  sheetId: string;
   product: string;
   productTypeId: number;
   catalogKey: string | null;
@@ -99,7 +100,7 @@ export async function listOrders(query: string, page: number, photographerId: nu
       i.id AS invoiceId, i.effective_status AS paymentStatus,
       (SELECT json_group_array(json_object('id', j.id, 'status', j.production_status, 'printing',
         CASE WHEN j.production_status = 'cetak' THEN ${HAS_OPENED_SK_PRINT} ELSE 0 END))
-        FROM jobs j WHERE j.order_id = o.id) AS work
+        FROM work_sheets j WHERE j.order_id = o.id) AS work
     FROM orders o LEFT JOIN invoice_status i ON i.order_id = o.id
     WHERE (? IS NULL OR (o.created_by = ? AND NOT EXISTS (
       SELECT 1 FROM jobs j JOIN product_types p ON p.id = j.product_type_id
@@ -123,15 +124,16 @@ export async function readOrder(id: number, transaction?: DatabaseQueries): Prom
   const rows = await db.all<JobRow & Omit<Order, "id" | "updatedAt"> & { orderUpdatedAt: number }>(`
     SELECT o.customer_name AS customerName, o.phone_number AS phoneNumber, o.created_at AS createdAt,
       o.updated_at AS orderUpdatedAt, o.created_by AS createdBy, i.id AS invoiceId, i.effective_status AS paymentStatus,
-      j.id, p.name AS product, j.product_type_id AS productTypeId, opt.name AS "option", p.catalog_key AS catalogKey,
+      j.id, COALESCE(j.sheet_id, j.id) AS sheetId, p.name AS product, j.product_type_id AS productTypeId, opt.name AS "option", p.catalog_key AS catalogKey,
       j.product_option_id AS optionId, j.width, j.height,
       j.dimension_unit AS unit, j.quantity, j.production_status AS productionStatus,
       CASE WHEN j.direct_to_print = 1 THEN 0 ELSE p.requires_design END AS requiresDesign,
       j.has_dimensions AS hasDimensions, j.direct_to_print AS directToPrint, j.notes, j.specifications,
       j.designer_username AS designerUsername, j.printed_by AS printedBy, j.printed_at AS printedAt,
-      ${HAS_OPENED_SK_PRINT} AS printOpened, j.updated_at AS updatedAt
+      ${hasOpenedPrint("sheet")} AS printOpened, j.updated_at AS updatedAt
     FROM orders o LEFT JOIN invoice_status i ON i.order_id = o.id
     LEFT JOIN jobs j ON j.order_id = o.id
+    LEFT JOIN jobs sheet ON sheet.id = COALESCE(j.sheet_id, j.id)
     LEFT JOIN product_types p ON p.id = j.product_type_id
     LEFT JOIN product_options opt ON opt.id = j.product_option_id
     WHERE o.id = ? ORDER BY j.rowid`, id);
@@ -247,8 +249,8 @@ export function readJobSpecifications(catalogKey: string | null, raw: unknown): 
 export async function readInvoice(orderId: number, transaction?: DatabaseQueries) {
   const db = transaction ?? await getDatabase();
   const rows = await db.all<Invoice & { jobId: string | null; price: number }>(`SELECT i.id,
-      i.effective_status AS paymentStatus, i.payment_method AS paymentMethod, i.total_amount AS total,
-      i.paid_amount AS paid, i.created_at AS createdAt, i.updated_at AS updatedAt, item.job_id AS jobId, item.unit_price AS price
+      i.effective_status AS paymentStatus, i.effective_method AS paymentMethod, i.total_amount AS total,
+      i.paid_amount + i.excess_paid AS paid, i.created_at AS createdAt, i.updated_at AS updatedAt, item.job_id AS jobId, item.unit_price AS price
     FROM invoice_status i LEFT JOIN invoice_items item ON item.invoice_id = i.id WHERE i.order_id = ?`, orderId);
   if (!rows.length) return null;
   const { jobId, price, ...invoice } = rows[0];
@@ -264,17 +266,20 @@ export async function createOrder(user: SessionUser, customerName: string, phone
     if (existing !== undefined) return existing;
 
     const now = Date.now();
-    const insert = await db.run("INSERT INTO orders (customer_name, phone_number, created_by, created_at, updated_at, request_key) VALUES (?, ?, ?, ?, ?, ?)",
+    const insert = await db.run(`INSERT INTO orders (id, customer_name, phone_number, created_by, created_at, updated_at, request_key)
+      VALUES ((SELECT id FROM next_order_id), ?, ?, ?, ?, ?, ?)`,
       customerName, phoneNumber, user.id, now, now, key);
     const orderId = Number(insert.lastInsertRowid);
     const products = new Map((await readProductTypes(false, db)).map((product) => [product.id, product]));
     const insertJob = `INSERT INTO jobs (id, order_id, product_type_id, product_option_id, width, height,
-      dimension_unit, quantity, production_status, designer_username, created_at, updated_at, has_dimensions, direct_to_print, notes, specifications)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+      dimension_unit, quantity, production_status, designer_username, created_at, updated_at, has_dimensions, direct_to_print, notes, specifications, sheet_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
+    const sheetIds = new Map<number, string>();
     const jobStatements = items.flatMap((item, index) => {
       const sequence = String(index + 1).padStart(3, "0");
       const jobId = `SK-${formatOrderNumber(orderId)}-${sequence}`;
+      if (!sheetIds.has(item.productTypeId)) sheetIds.set(item.productTypeId, jobId);
       const product = products.get(item.productTypeId);
       if (!product || !canSelectProduct(user, product)) throw new OrderInputError(`Jenis pada item ${index + 1} tidak tersedia untuk akun ini.`);
       if (item.optionId !== null && !product.options.some((option) => option.id === item.optionId)) {
@@ -291,7 +296,8 @@ export async function createOrder(user: SessionUser, customerName: string, phone
       return [
         { sql: insertJob, args: [jobId, orderId, item.productTypeId, item.optionId,
           hasDimensions ? item.width : 1, hasDimensions ? item.height : 1, hasDimensions ? item.unit : "cm",
-          item.quantity, status, user.username, now, now, hasDimensions ? 1 : 0, direct ? 1 : 0, item.notes, JSON.stringify(specifications)] },
+          item.quantity, status, user.username, now, now, hasDimensions ? 1 : 0, direct ? 1 : 0, item.notes, JSON.stringify(specifications),
+          sheetIds.get(item.productTypeId)!] },
         insertHistory({ actorId: user.id, orderId, jobId, type: "production_status", to: status, at: now }),
       ];
     });
@@ -322,12 +328,19 @@ function readPayment(form: FormData, total: number, current?: Pick<Invoice, "pai
     throw new OrderInputError("Jenis pembayaran tidak valid.");
   }
 
+  if (status === "hutang" || method === "hutang") {
+    if (status !== "hutang" || method !== "hutang") {
+      throw new OrderInputError("Pilih Hutang untuk status dan jenis pembayaran.");
+    }
+    if (current?.paid) throw new OrderInputError("Nota yang sudah menerima pembayaran tidak dapat diubah menjadi Hutang.");
+    return { status: "hutang", method: "hutang", paid: 0 };
+  }
   if (status === "bon_spesial") {
     // A previous deposit is real income. Keep it when the balance goes on account.
     const paid = current && current.paid < total ? current.paid : 0;
     return { status, paid, method: paid ? current!.paymentMethod : null };
   }
-  const paid = status === "dibayar" ? total : status === "dp" ? readNonnegativeInteger(form.get("paidAmount")) : 0;
+  const paid = status === "dibayar" ? Math.max(total, current?.paid ?? 0) : status === "dp" ? readNonnegativeInteger(form.get("paidAmount")) : 0;
   if (paid === null || (status === "dp" && (paid === 0 || paid >= total))) {
     throw new OrderInputError("Uang muka harus lebih dari Rp0 dan kurang dari total nota.");
   }
@@ -340,8 +353,19 @@ export type PendingReturn = { id: string; paid: number; paymentMethod: PaymentMe
 
 export async function pendingReturn(orderId: number, transaction?: DatabaseQueries) {
   const db = transaction ?? await getDatabase();
-  return db.get<PendingReturn>(`SELECT id, paid_amount AS paid, payment_method AS paymentMethod
+  return db.get<PendingReturn>(`SELECT id, paid_amount + excess_paid AS paid, payment_method AS paymentMethod
     FROM invoices WHERE order_id = ? AND voided_at IS NOT NULL AND returned_at IS NULL`, orderId);
+}
+
+export function readInvoicePrices(jobs: Pick<Job, "id" | "quantity">[], form: FormData) {
+  const items = jobs.map((job) => {
+    const price = readNonnegativeInteger(form.get(`price:${job.id}`));
+    if (price === null) throw new OrderInputError(`Masukkan harga satuan dalam rupiah untuk ${job.id}.`);
+    return { id: job.id, price, subtotal: price * job.quantity };
+  });
+  const total = items.reduce((sum, item) => sum + item.subtotal, 0);
+  if (!Number.isSafeInteger(total)) throw new OrderInputError("Total nota terlalu besar. Periksa harga satuan.");
+  return { items, total };
 }
 
 export async function createInvoice(user: SessionUser, orderId: number, form: FormData) {
@@ -360,13 +384,7 @@ export async function createInvoice(user: SessionUser, orderId: number, form: Fo
       throw new OrderInputError("Konfirmasi pengembalian nota lama dan seluruh pembayaran terlebih dahulu.");
     }
 
-    const items = jobs.map((job) => {
-      const price = readNonnegativeInteger(form.get(`price:${job.id}`));
-      if (price === null) throw new OrderInputError(`Masukkan harga satuan dalam rupiah untuk ${job.id}.`);
-      return { id: job.id, price, subtotal: price * job.quantity };
-    });
-    const total = items.reduce((sum, item) => sum + item.subtotal, 0);
-    if (!Number.isSafeInteger(total)) throw new OrderInputError("Total nota terlalu besar. Periksa harga satuan.");
+    const { items, total } = readInvoicePrices(jobs, form);
     const payment = readPayment(form, total);
     const now = Math.max(Date.now(), jobs[0].revision + 1);
     const revision = previous ? await db.value<number>("SELECT COUNT(*) FROM invoices WHERE order_id = ?", orderId) : 0;
@@ -381,9 +399,9 @@ export async function createInvoice(user: SessionUser, orderId: number, form: Fo
     await db.batch([
       {
         sql: `INSERT INTO invoices (id, order_id, payment_method, payment_status, total_amount, paid_amount, created_by,
-          created_at, updated_at, bon_spesial) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        args: [invoiceId, orderId, payment.method, cashStatus(payment.status, payment.paid), total, payment.paid,
-          user.id, now, now, Number(payment.status === "bon_spesial")],
+          created_at, updated_at, bon_spesial, hutang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [invoiceId, orderId, cashMethod(payment.method), cashStatus(payment.status, payment.paid), total, payment.paid,
+          user.id, now, now, Number(payment.status === "bon_spesial"), Number(payment.status === "hutang")],
       },
       ...items.map((item) => ({
         sql: "INSERT INTO invoice_items (invoice_id, job_id, order_id, unit_price) VALUES (?, ?, ?, ?)",
@@ -401,8 +419,8 @@ export async function updatePayment(user: SessionUser, orderId: number, form: Fo
   const db = await getDatabase();
   await db.transaction(async (db) => {
     const current = await db.get<Pick<Invoice, "id" | "paymentStatus" | "paymentMethod" | "total" | "paid" | "updatedAt">>(`
-      SELECT id, effective_status AS paymentStatus, payment_method AS paymentMethod, total_amount AS total,
-        paid_amount AS paid, updated_at AS updatedAt FROM invoice_status WHERE order_id = ?`, orderId);
+      SELECT id, effective_status AS paymentStatus, effective_method AS paymentMethod, total_amount AS total,
+        paid_amount + excess_paid AS paid, updated_at AS updatedAt FROM invoice_status WHERE order_id = ?`, orderId);
     if (!current) throw new OrderInputError("Buat nota sebelum memperbarui pembayaran.");
     if (readNonnegativeInteger(form.get("revision")) !== current.updatedAt) {
       throw new OrderInputError("Pembayaran sudah diperbarui. Muat ulang halaman untuk melihat data terkini.");
@@ -413,8 +431,9 @@ export async function updatePayment(user: SessionUser, orderId: number, form: Fo
     const now = Math.max(Date.now(), current.updatedAt + 1);
     await db.batch([
       {
-        sql: "UPDATE invoices SET payment_status = ?, payment_method = ?, paid_amount = ?, bon_spesial = ?, updated_at = ? WHERE id = ?",
-        args: [cashStatus(payment.status, payment.paid), payment.method, payment.paid, Number(payment.status === "bon_spesial"), now, current.id],
+        sql: "UPDATE invoices SET payment_status = ?, payment_method = ?, paid_amount = ?, excess_paid = ?, bon_spesial = ?, hutang = ?, updated_at = ? WHERE id = ?",
+        args: [cashStatus(payment.status, payment.paid), cashMethod(payment.method), Math.min(payment.paid, current.total), Math.max(0, payment.paid - current.total),
+          Number(payment.status === "bon_spesial"), Number(payment.status === "hutang"), now, current.id],
       },
       { sql: "UPDATE orders SET updated_at = ? WHERE id = ?", args: [now, orderId] },
       ...paymentChanges({ invoiceId: current.id, actorId: user.id, amount: payment.paid - current.paid, method: payment.method, at: now }),

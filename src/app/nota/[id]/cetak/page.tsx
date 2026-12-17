@@ -5,7 +5,7 @@ import { ReceiptQr } from "@/components/receipt-qr";
 import { requireRole } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { formatDate, formatRupiah, formatSize, PAYMENT_METHOD, PAYMENT_STATUS } from "@/lib/order-values";
-import { readInvoice, readOrder } from "@/lib/orders";
+import { formatOrderNumber, readInvoice, readOrder } from "@/lib/orders";
 
 export const metadata: Metadata = { title: "Cetak nota" };
 
@@ -21,8 +21,9 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
   return (
     <Receipt kind="nota" id={invoice.id} orderId={orderId}>
       <dl className="receipt-section">
+        <ReceiptRow label="Pesanan">{formatOrderNumber(orderId)}</ReceiptRow>
         <ReceiptRow label="Pelanggan">{result.order.customerName}</ReceiptRow>
-        <ReceiptRow label="No. HP">{result.order.phoneNumber}</ReceiptRow>
+        {result.order.phoneNumber && <ReceiptRow label="No. HP">{result.order.phoneNumber}</ReceiptRow>}
         <ReceiptRow label="Tanggal">{formatDate(invoice.createdAt)}</ReceiptRow>
       </dl>
       <ul className="receipt-section receipt-items" aria-label="Item nota">
@@ -45,12 +46,13 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
         <ReceiptRow label="Total"><strong>{formatRupiah(invoice.total)}</strong></ReceiptRow>
         <ReceiptRow label={invoice.paymentStatus === "dp" ? "Uang muka (DP)" : "Dibayar"}>{formatRupiah(invoice.paid)}</ReceiptRow>
         {invoice.paymentStatus === "bon_spesial" && <ReceiptRow label="Bon Spesial">{formatRupiah(invoice.total - invoice.paid)}</ReceiptRow>}
-        <ReceiptRow label="Sisa pembayaran"><strong>{formatRupiah(invoice.paymentStatus === "bon_spesial" ? 0 : invoice.total - invoice.paid)}</strong></ReceiptRow>
+        <ReceiptRow label="Sisa pembayaran"><strong>{formatRupiah(invoice.paymentStatus === "bon_spesial" ? 0 : Math.max(0, invoice.total - invoice.paid))}</strong></ReceiptRow>
+        {invoice.paid > invoice.total && <ReceiptRow label="Kelebihan pembayaran">{formatRupiah(invoice.paid - invoice.total)}</ReceiptRow>}
         <ReceiptRow label="Jenis pembayaran">{invoice.paymentMethod ? PAYMENT_METHOD[invoice.paymentMethod] : "—"}</ReceiptRow>
         <ReceiptRow label="Status">{PAYMENT_STATUS[invoice.paymentStatus]}</ReceiptRow>
       </dl>
       <div className="receipt-section receipt-qr-list">
-        {result.jobs.map((job) => <ReceiptQr key={job.id} jobId={job.id} showId />)}
+        <ReceiptQr jobId={invoice.id} showId />
       </div>
     </Receipt>
   );
