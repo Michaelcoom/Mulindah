@@ -12,10 +12,10 @@ export const metadata: Metadata = { title: "Cetak nota" };
 export default async function PrintInvoicePage({ params }: { params: Promise<{ id: string }> }) {
   await requireRole("admin", "kasir");
   const { id } = await params;
-  const orderId = await (await getDatabase()).value("SELECT order_id FROM invoices WHERE id = ?", id) as number | undefined;
+  const orderId = await (await getDatabase()).value("SELECT order_id FROM invoice_status WHERE id = ?", id) as number | undefined;
   if (!orderId) notFound();
   const [result, billing] = await Promise.all([readOrder(orderId), readInvoice(orderId)]);
-  if (!result || !billing) notFound();
+  if (!result || !billing || billing.invoice.id !== id || result.order.invoiceId !== id) notFound();
   const { invoice, prices } = billing;
 
   return (

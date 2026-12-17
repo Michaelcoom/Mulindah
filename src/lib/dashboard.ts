@@ -137,8 +137,8 @@ export async function readQueueArrivals(role: "designer" | "kasir" | "cetak", us
   // so settling an already approved deposit must not notify the designer twice.
   const matches = {
     kasir: `SELECT DISTINCT h.order_id AS id FROM history h
-      WHERE h.id > ? AND h.event_type = 'production_status' AND h.from_value IS NULL
-        AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = h.order_id)`,
+      WHERE h.id > ? AND h.event_type = 'production_status' AND (h.from_value IS NULL OR h.reason LIKE 'Revisi SK%')
+        AND NOT EXISTS (SELECT 1 FROM invoice_status i WHERE i.order_id = h.order_id)`,
     designer: `SELECT DISTINCT h.order_id AS id FROM history h JOIN invoice_status i ON i.order_id = h.order_id
       WHERE h.id > ? AND h.event_type = 'payment_status'
         AND (h.from_value IS NULL OR h.from_value = 'belum_bayar') AND h.to_value IN ('dp', 'dibayar', 'bon_spesial')

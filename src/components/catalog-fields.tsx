@@ -1,6 +1,6 @@
 "use client";
 
-import { choiceOptions, fieldVisible, PRINT_POSITIONS, type CatalogField, type CatalogValues, type PrintSize } from "@/lib/catalog";
+import { choiceOptions, fieldVisible, PRINT_POSITIONS, STAMP_COLORS, STAMP_COLOR_KEYS, type CatalogField, type CatalogValues, type PrintSize } from "@/lib/catalog";
 import { SearchPicker } from "./search-picker";
 
 export function CatalogFields({ fields, values, onChange, required = true }: {
@@ -21,6 +21,27 @@ export function CatalogFields({ fields, values, onChange, required = true }: {
   return fields.map((field) => {
     if (!fieldVisible(field, values)) return null;
     const value = values[field.key];
+    if (field.kind === "stampColors") {
+      const count = 1 + STAMP_COLOR_KEYS.slice(1).filter((key) => key in values).length;
+      return (
+        <div key={field.key} className="col-span-full grid items-end gap-3 sm:grid-cols-2">
+          {STAMP_COLOR_KEYS.slice(0, count).map((key, index) => (
+            <SearchPicker key={key} label={`Warna ${index + 1}`} value={String(values[key] ?? "")}
+              required={required} options={STAMP_COLORS.map((color) => ({ label: color, value: color }))}
+              onChange={(color) => onChange({ ...values, [key]: color })} />
+          ))}
+          <div className="flex flex-wrap gap-2">
+            {count < STAMP_COLOR_KEYS.length && <button type="button" className="action-secondary"
+              onClick={() => onChange({ ...values, [STAMP_COLOR_KEYS[count]]: "" })}>+ Tambah warna</button>}
+            {count > 1 && <button type="button" className="action-secondary" onClick={() => {
+              const next = { ...values };
+              delete next[STAMP_COLOR_KEYS[count - 1]];
+              onChange(next);
+            }}>Hapus warna {count}</button>}
+          </div>
+        </div>
+      );
+    }
     if (field.kind === "choice") {
       const options = choiceOptions(field, values);
       if (!options.length) return null;

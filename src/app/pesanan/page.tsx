@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { PaymentBadge } from "@/components/status-badge";
+import { PaymentBadge, StatusBadge } from "@/components/status-badge";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { requireRole } from "@/lib/auth";
 import { formatOrderNumber, listOrders } from "@/lib/orders";
-import { formatDate } from "@/lib/order-values";
+import { formatDate, PRODUCTION_STATUS } from "@/lib/order-values";
 import { canCreateOrders } from "@/lib/roles";
 
 export const metadata: Metadata = { title: "Pesanan" };
@@ -46,7 +46,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
             <table className="queue-table" role="table" aria-label="Daftar pesanan">
               <thead role="rowgroup"><tr role="row" className="text-sm text-muted">
                 <th scope="col" role="columnheader">Pelanggan</th>
-                <th scope="col" role="columnheader">Surat kerja</th>
+                <th scope="col" role="columnheader">Surat kerja · Status produksi</th>
                 <th scope="col" role="columnheader">Nota</th>
                 <th scope="col" role="columnheader">Pembayaran</th>
               </tr></thead>
@@ -58,8 +58,15 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       <p className="mt-0.5 text-sm font-normal text-muted">{formatDate(order.createdAt)}</p>
                     </th>
                     <td role="cell" className="text-sm font-medium">
-                      {order.firstJob ?? formatOrderNumber(order.id)}
-                      {order.jobCount > 1 && <span className="text-muted"> · {order.jobCount} SK</span>}
+                      {!order.jobs.length && formatOrderNumber(order.id)}
+                      {order.jobs.map((job) => (
+                        <div key={job.id} className="flex flex-wrap items-center gap-2 py-0.5">
+                          {job.id}
+                          <StatusBadge label={job.printing ? "Sedang diproses" : job.status === "cetak" ? "Antrean cetak" :
+                            job.status === "selesai" ? "Siap diambil" : PRODUCTION_STATUS[job.status]}
+                            tone={job.status === "selesai" ? "success" : job.status === "diambil" ? "neutral" : "active"} />
+                        </div>
+                      ))}
                     </td>
                     <td role="cell" className="text-sm font-medium">{order.invoiceId ?? "—"}</td>
                     <td role="cell"><PaymentBadge status={order.paymentStatus} /></td>

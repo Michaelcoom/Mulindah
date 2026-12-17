@@ -57,7 +57,9 @@ export function ScanPanel({ canOverride, continuousCamera }: { canOverride: bool
     setResult(null);
     queue.current = queue.current.then(async () => {
       try {
-        setResult(await scanTicket(code));
+        const outcome = await scanTicket(code);
+        setResult(outcome);
+        if (continuousCamera && outcome.status === "success") window.dispatchEvent(new Event("pickup-ready"));
       } catch {
         setCameraOpen(false);
         setResult(connectionError);

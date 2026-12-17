@@ -2,12 +2,14 @@
 
 import { useActionState, useState } from "react";
 import { saveInvoice, savePayment } from "@/app/pesanan/actions";
-import { formatRupiah, PAYMENT_METHOD, PAYMENT_STATUS, type PaymentStatus } from "@/lib/order-values";
-import type { Invoice, Job } from "@/lib/orders";
+import { formatRupiah, paymentMethods, PAYMENT_STATUS, type PaymentStatus } from "@/lib/order-values";
+import type { Invoice, Job, PendingReturn } from "@/lib/orders";
 
 type InvoiceJob = Pick<Job, "id" | "product" | "option" | "quantity">;
 
-export function InvoiceForm({ orderId, jobs, invoice }: { orderId: number; jobs: InvoiceJob[]; invoice?: Invoice }) {
+export function InvoiceForm({ orderId, orderRevision, jobs, invoice, previous }: {
+  orderId: number; orderRevision: number; jobs: InvoiceJob[]; invoice?: Invoice; previous?: PendingReturn;
+}) {
   const [state, action, pending] = useActionState((invoice ? savePayment : saveInvoice).bind(null, orderId), { error: null });
   const [prices, setPrices] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<PaymentStatus>(invoice?.paymentStatus ?? "belum_bayar");
@@ -22,8 +24,19 @@ export function InvoiceForm({ orderId, jobs, invoice }: { orderId: number; jobs:
 
   return (
     <form action={action}>
+      <input type="hidden" name="orderRevision" value={orderRevision} />
       {invoice && <input type="hidden" name="revision" value={invoice.updatedAt} />}
       <fieldset disabled={pending} className="grid min-w-0 gap-4">
+        {previous && (
+          <div className="grid gap-2 rounded-lg bg-amber-100 p-4 text-sm text-amber-950">
+            <strong>{previous.id} dibatalkan karena SK direvisi.</strong>
+            <p>Nota pengganti dimulai dari Rp0. Catat hanya pembayaran baru.</p>
+            <label className="flex items-start gap-2 font-semibold">
+              <input className="mt-1 size-4 shrink-0" type="checkbox" required name="returned" value={previous.id} />
+              Saya sudah menerima nota lama{previous.paid > 0 && ` dan mengembalikan seluruh pembayaran ${formatRupiah(previous.paid)} kepada pelanggan`}.
+            </label>
+          </div>
+        )}
         {!invoice && (
           <div className="grid gap-3">
             {jobs.map((job) => (
@@ -58,7 +71,7 @@ export function InvoiceForm({ orderId, jobs, invoice }: { orderId: number; jobs:
             <select id="payment-method" name="paymentMethod" className="field-control" value={method} onChange={(event) => setMethod(event.target.value)}
               required={status === "dp" || (status === "dibayar" && total > 0)}>
               <option value="">Pilih jenis</option>
-              {Object.entries(PAYMENT_METHOD).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              {paymentMethods(invoice?.paymentMethod).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </div>}
         </div>

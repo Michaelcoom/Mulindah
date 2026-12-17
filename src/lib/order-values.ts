@@ -7,9 +7,17 @@ export const PAYMENT_STATUS = {
 
 export const PAYMENT_METHOD = {
   tunai: "Tunai",
-  transfer: "Transfer",
   qris: "QRIS",
+  debit: "Kartu Debit",
+  bri: "BRI",
+  bni: "BNI",
+  bca: "BCA",
+  transfer: "Transfer",
 } as const;
+
+export function paymentMethods(current?: PaymentMethod | null) {
+  return Object.entries(PAYMENT_METHOD).filter(([value]) => value !== "transfer" || current === "transfer");
+}
 
 export const PRODUCTION_STATUS = {
   desain: "Desain",

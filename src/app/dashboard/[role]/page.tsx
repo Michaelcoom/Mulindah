@@ -119,8 +119,8 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
                     <td role="cell">
                       {files ? active?.length ? (
                         <ul className="grid gap-1 text-sm">{active.map((file) => <li key={file.id}><JobFileLink file={file} /></li>)}</ul>
-                      ) : <StatusBadge label={job.catalogKey === PHOTO_KEY ? "Tanpa file foto" : "File belum ada"}
-                        tone={job.requiresDesign ? "warning" : "neutral"} /> : <QueueStatus job={job} role={role} />}
+                      ) : <StatusBadge label={job.catalogKey === PHOTO_KEY ? "Tanpa file foto" : "Tanpa file"}
+                        tone="neutral" /> : <QueueStatus job={job} role={role} />}
                     </td>
                     {files && (
                       <td role="cell">

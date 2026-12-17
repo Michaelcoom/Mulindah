@@ -17,10 +17,6 @@ export async function completeDesign(jobId: string, _state: DesignState, _form: 
     if (job.status === "cetak") return { orderId: job.orderId, error: null };
     const restriction = uploadRestriction(job);
     if (restriction) return { error: restriction };
-    if (!await db.get(`SELECT 1 FROM job_files
-      WHERE job_id = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL AND sash_slot IS NULL`, jobId)) {
-      return { error: "Unggah file desain sebelum mengirim SK ke antrean cetak." };
-    }
 
     const now = Date.now();
     await db.batch([

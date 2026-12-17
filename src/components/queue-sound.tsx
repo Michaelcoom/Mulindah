@@ -9,19 +9,25 @@ const REQUEST_TIMEOUT_MS = 10000;
 
 type SoundState = "off" | "starting" | "on" | "paused";
 
-function playChime(audio: AudioContext) {
+function playChime(audio: AudioContext, role: QueueRole, preview = false) {
   const start = audio.currentTime;
-  for (const [index, frequency] of [660, 880].entries()) {
-    const at = start + index * 0.15;
+  const alarm = role === "cetak";
+  const frequencies = alarm ? [880, 1320, 880, 1320, 880, 1320, 880, 1320] : [660, 880, 1100];
+  const duration = alarm ? 0.32 : 0.23;
+  for (const [index, frequency] of frequencies.entries()) {
+    if (preview && index >= 2) break;
+    const at = start + index * (duration + 0.035);
     const note = audio.createOscillator();
     const volume = audio.createGain();
     note.frequency.value = frequency;
+    const peak = alarm ? 0.9 : 0.55;
     volume.gain.setValueAtTime(0.001, at);
-    volume.gain.linearRampToValueAtTime(0.24, at + 0.02);
-    volume.gain.exponentialRampToValueAtTime(0.001, at + 0.24);
+    volume.gain.linearRampToValueAtTime(peak, at + 0.02);
+    volume.gain.setValueAtTime(peak, at + (alarm ? 0.26 : 0.09));
+    volume.gain.exponentialRampToValueAtTime(0.001, at + duration);
     note.connect(volume).connect(audio.destination);
     note.start(at);
-    note.stop(at + 0.25);
+    note.stop(at + duration);
   }
 }
 
@@ -47,6 +53,19 @@ const messages = {
   cetak: "SK baru masuk ke antrean cetak",
 };
 
+async function notifyStaff(role: QueueRole, count: number, orderId: number | null) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const url = orderId ? `/pesanan/${orderId}` : `/dashboard/${role}`;
+  const options = { body: `${count} ${messages[role]}`, tag: `mulindah-${role}`, data: { url } };
+  if ("serviceWorker" in navigator) {
+    const registration = await navigator.serviceWorker.ready;
+    await registration.showNotification("Mulindah", options);
+  } else {
+    const notification = new Notification("Mulindah", options);
+    notification.onclick = () => { window.focus(); window.location.assign(url); notification.close(); };
+  }
+}
+
 export function QueueSound({ role, userId, initialCursor, printQueueSize }: {
   role: QueueRole; userId: number; initialCursor?: number; printQueueSize?: number;
 }) {
@@ -54,6 +73,7 @@ export function QueueSound({ role, userId, initialCursor, printQueueSize }: {
   const path = usePathname();
   const session = useContext(Session)!;
   const [sound, setSound] = useState<SoundState>("off");
+  const [notificationHint, setNotificationHint] = useState("");
   const [arrival, setArrival] = useState<{ count: number; orderId: number | null } | null>(null);
   const dashboard = initialCursor !== undefined;
 
@@ -75,7 +95,7 @@ export function QueueSound({ role, userId, initialCursor, printQueueSize }: {
       setSound(context.state === "running" ? "on" : "paused");
       if (context.state === "running" && queue.pending) {
         queue.pending = false;
-        playChime(context);
+        playChime(context, role);
       }
     }
     if (queue.audio) {
@@ -113,7 +133,8 @@ export function QueueSound({ role, userId, initialCursor, printQueueSize }: {
         setArrival({ count: result.count, orderId: result.orderId });
         if (dashboard || path === "/pesanan" || (role === "designer" && /^\/pesanan\/\d+$/.test(path))) router.refresh();
         const context = queue.audio;
-        if (context?.state === "running") playChime(context);
+        if (context) void notifyStaff(role, result.count, result.orderId).catch(() => setNotificationHint("Notifikasi perangkat tidak tersedia."));
+        if (context?.state === "running") playChime(context, role);
         else if (context) queue.pending = true;
       } catch {
         // The next check retries if the shop server is temporarily unreachable.
@@ -156,6 +177,18 @@ export function QueueSound({ role, userId, initialCursor, printQueueSize }: {
     }
 
     setSound("starting");
+    setNotificationHint("");
+    if ("Notification" in window) {
+      void Notification.requestPermission().then(async (permission) => {
+        if (permission !== "granted") {
+          setNotificationHint("Izinkan notifikasi di pengaturan situs untuk menerima pemberitahuan.");
+        } else if ("serviceWorker" in navigator) {
+          await navigator.serviceWorker.register("/notifications.js");
+        }
+      }).catch(() => setNotificationHint("Notifikasi perangkat tidak tersedia."));
+    } else {
+      setNotificationHint("Browser ini tidak mendukung notifikasi perangkat.");
+    }
     try {
       const context = queue.audio ?? new AudioContext();
       queue.audio = context;
@@ -167,12 +200,12 @@ export function QueueSound({ role, userId, initialCursor, printQueueSize }: {
         setSound(context.state === "running" ? "on" : "paused");
         if (context.state === "running" && queue.pending) {
           queue.pending = false;
-          playChime(context);
+          playChime(context, role);
         }
       };
       if (context.state === "running") {
         queue.pending = false;
-        playChime(context);
+        playChime(context, role, true);
         setSound("on");
       } else {
         setSound("paused");
@@ -191,6 +224,7 @@ export function QueueSound({ role, userId, initialCursor, printQueueSize }: {
           {dashboard && <p className="text-muted">{sound === "paused" ? "Ketuk lonceng untuk mencoba lagi."
             : sound === "off" ? "Ketuk lonceng untuk mengaktifkan suara SK."
             : "Biarkan Mulindah terbuka agar suara SK terdengar."}</p>}
+          {sound === "on" && notificationHint && <p className="text-sm text-muted">{notificationHint}</p>}
           <p role="status" className="font-semibold text-accent">
             {arrival && <Link className="underline" href={arrival.orderId ? `/pesanan/${arrival.orderId}` : `/dashboard/${role}`}>
               {arrival.count} {messages[role]}

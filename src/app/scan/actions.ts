@@ -78,6 +78,21 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
   return result;
 }
 
+export async function listReadyJobs(search: string, page: number) {
+  await requireRole("pickup");
+  const query = typeof search === "string" ? search.trim().slice(0, 120) : "";
+  const size = 20;
+  const offset = page > 0 && Number.isSafeInteger(page * size) ? (page - 1) * size : 0;
+  const jobs = await (await getDatabase()).all<{
+    id: string; customer: string; product: string; quantity: number; readyAt: number; total: number;
+  }>(`SELECT j.id, o.customer_name AS customer, p.name AS product, j.quantity, j.updated_at AS readyAt, COUNT(*) OVER() AS total
+    FROM jobs j JOIN orders o ON o.id = j.order_id JOIN product_types p ON p.id = j.product_type_id
+    WHERE j.production_status = 'selesai' AND (? = '' OR instr(lower(o.customer_name), lower(?)) OR instr(lower(j.id), lower(?)))
+    ORDER BY j.updated_at DESC, j.id LIMIT ? OFFSET ?`, query, query, query, size, offset);
+  const total = jobs[0]?.total ?? 0;
+  return { jobs, total, hasNext: offset + size < total };
+}
+
 export async function scanTicket(code: string): Promise<ScanResult> {
   const user = await requireRole("pickup", "kasir", "admin");
   return applyTransition(user, code);

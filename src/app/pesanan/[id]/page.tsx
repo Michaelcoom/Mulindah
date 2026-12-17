@@ -5,7 +5,7 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import { PaymentBadge, StatusBadge } from "@/components/status-badge";
 import { requireRole } from "@/lib/auth";
 import { formatDate, formatRupiah, PAYMENT_METHOD, PRODUCTION_STATUS } from "@/lib/order-values";
-import { formatOrderNumber, readInvoice, readOrder, readNonnegativeInteger } from "@/lib/orders";
+import { formatOrderNumber, pendingReturn, readInvoice, readOrder, readNonnegativeInteger } from "@/lib/orders";
 import { readActiveFiles, uploadRestriction } from "@/lib/production";
 import { InvoiceForm } from "./invoice-form";
 import { JobFileEditor } from "./job-file-editor";
@@ -14,6 +14,7 @@ import { SashPreview } from "@/components/sash-preview";
 import { jobSpecificationRows } from "@/lib/job-specification-rows";
 import { isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS } from "@/lib/catalog";
 import { canCreateOrders } from "@/lib/roles";
+import { canReviseJob } from "@/lib/order-corrections";
 
 export const metadata: Metadata = { title: "Detail pesanan" };
 
@@ -22,7 +23,9 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   const orderId = readNonnegativeInteger((await params).id);
   if (!orderId) notFound();
   const canManageNota = user.role === "admin" || user.role === "kasir";
-  const [result, billing] = await Promise.all([readOrder(orderId), canManageNota ? readInvoice(orderId) : null]);
+  const [result, billing, previous] = await Promise.all([
+    readOrder(orderId), canManageNota ? readInvoice(orderId) : null, canManageNota ? pendingReturn(orderId) : undefined,
+  ]);
   if (!result) notFound();
 
   const { order, jobs } = result;
@@ -84,7 +87,13 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                           <p className="text-sm font-semibold text-muted">{job.id}</p>
                           <h3 className="mt-0.5 text-lg font-bold">{job.product}{job.option && ` · ${job.option}`}</h3>
                         </div>
-                        <StatusBadge label={PRODUCTION_STATUS[job.productionStatus]} tone={job.productionStatus === "selesai" ? "success" : "active"} />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <StatusBadge label={job.productionStatus === "cetak" && job.printOpened ? "Sedang diproses" : PRODUCTION_STATUS[job.productionStatus]}
+                            tone={job.productionStatus === "selesai" ? "success" : "active"} />
+                          {canReviseJob(user, order.createdBy, job) && (
+                            <Link href={`/pesanan/${order.id}/edit?sk=${job.id}`} className="action-secondary">Edit SK</Link>
+                          )}
+                        </div>
                       </div>
                       <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
                         <div><dt className="text-muted">Jumlah</dt><dd className="mt-0.5 font-semibold">{job.quantity}</dd></div>
@@ -140,7 +149,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                 </dl>
               )}
               {invoice && <h3 className="mb-3 font-semibold">Perbarui pembayaran</h3>}
-              {jobs.length ? <InvoiceForm key={invoice?.updatedAt ?? order.id} orderId={order.id} jobs={invoiceJobs} invoice={invoice} />
+              {jobs.length ? <InvoiceForm key={invoice?.updatedAt ?? order.updatedAt} orderId={order.id} orderRevision={order.updatedAt}
+                  jobs={invoiceJobs} invoice={invoice} previous={previous} />
                 : <p className="text-muted">Tambahkan surat kerja untuk membuat nota.</p>}
             </section>
           )}

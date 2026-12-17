@@ -117,7 +117,8 @@ export default async function RecapPage({ searchParams }: { searchParams: Promis
                   <div className="min-w-0">
                     <Link href={`/pesanan/${entry.orderId}`} className="row-target font-bold text-accent wrap-anywhere hover:underline">{entry.invoiceId}</Link>
                     <p className="text-sm text-muted wrap-anywhere">{entry.customer}</p>
-                    {entry.kind === "invoice" && <p className="text-sm font-semibold">{PAYMENT_STATUS[entry.status]}</p>}
+                    {entry.status === "batal" ? <p className="text-sm font-semibold">Nota dibatalkan</p> :
+                      entry.kind === "invoice" && <p className="text-sm font-semibold">{PAYMENT_STATUS[entry.status]}</p>}
                   </div>
                   <div className="text-right">
                     <p className={`font-bold tabular-nums ${entry.amount < 0 ? "text-red-800" : ""}`}>{formatRupiah(entry.amount)}</p>

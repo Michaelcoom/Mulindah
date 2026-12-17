@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth";
+import { reviseJob } from "@/lib/order-corrections";
 import { validCustomerName, validPhoneNumber } from "@/lib/form-values";
 import { createInvoice, createOrder, OrderInputError, readNonnegativeInteger, readOrder, updatePayment, type WorkItem } from "@/lib/orders";
 
@@ -72,6 +73,22 @@ export async function saveOrder(_state: OrderFormState, form: FormData): Promise
     return { error: null, orderId: id, jobIds: jobs.map((job) => job.id) };
   }
   redirect(`/pesanan/${id}`);
+}
+
+export async function saveJobRevision(orderId: number, jobId: string, _state: OrderFormState, form: FormData): Promise<OrderFormState> {
+  const user = await requireRole("designer", "photographer");
+  let oldInvoice: string | null;
+  try {
+    oldInvoice = await reviseJob(user, orderId, jobId, form);
+  } catch (error) {
+    if (error instanceof OrderInputError) return { error: error.message };
+    throw error;
+  }
+  refreshOrders(orderId);
+  revalidatePath("/rekap");
+  revalidatePath(`/sk/${jobId}/cetak`);
+  if (oldInvoice) revalidatePath(`/nota/${oldInvoice}/cetak`);
+  redirect(`/pesanan/${orderId}`);
 }
 
 export async function saveInvoice(orderId: number, _state: OrderFormState, form: FormData): Promise<OrderFormState> {

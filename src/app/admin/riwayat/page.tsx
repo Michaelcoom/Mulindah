@@ -97,7 +97,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
       o.customer_name AS customer, h.job_id AS jobId, i.id AS invoiceId, j.designer_username AS designer, j.printed_by AS lastOperator,
       h.entered_name AS enteredName, h.from_value AS "from", h.to_value AS "to", h.reason
     FROM history h JOIN users u ON u.id = h.actor_id JOIN orders o ON o.id = h.order_id
-    LEFT JOIN jobs j ON j.id = h.job_id LEFT JOIN invoices i ON i.order_id = h.order_id
+    LEFT JOIN jobs j ON j.id = h.job_id LEFT JOIN invoice_status i ON i.order_id = h.order_id
     WHERE (? IS NULL OR h.order_id = ?) AND (
       ? = '' OR instr(lower(h.job_id), lower(?)) > 0 OR instr(lower(i.id), lower(?)) > 0 OR
       instr(lower(o.customer_name), lower(?)) > 0 OR instr(lower(u.username), lower(?)) > 0 OR
@@ -128,7 +128,8 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
               <li key={entry.id} className="click-row px-4 py-4 sm:px-5">
                 <div className="flex flex-wrap items-start justify-between gap-1">
                   <h2 className="font-bold">
-                    {entry.type === "print_sk" && !entry.enteredName ? "Cetak ulang SK" : eventLabels[entry.type]}
+                    {entry.type === "admin_edit" && entry.reason?.startsWith("Revisi SK") ? "Revisi SK" :
+                      entry.type === "print_sk" && !entry.enteredName ? "Cetak ulang SK" : eventLabels[entry.type]}
                   </h2>
                   <time className="text-sm text-muted" dateTime={new Date(entry.date).toISOString()}>{formatDate(entry.date)}</time>
                 </div>

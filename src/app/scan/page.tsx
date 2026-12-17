@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { requireRole } from "@/lib/auth";
 import { ScanPanel } from "./scan-panel";
+import { ReadyOrders } from "./ready-orders";
 
 export const metadata: Metadata = { title: "Scan SK" };
 
@@ -19,6 +20,7 @@ export default async function ScanPage() {
             : "Pindai SK saat pelanggan mengambil pesanan. File unggahan dihapus setelah pengambilan."}
         </p>
         <ScanPanel canOverride={user.role === "admin"} continuousCamera={user.role === "pickup"} />
+        {user.role === "pickup" && <ReadyOrders />}
       </main>
     </>
   );

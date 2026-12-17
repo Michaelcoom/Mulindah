@@ -52,7 +52,7 @@ export function ProductFields({ job, products }: { job: Job; products: ProductTy
           ]} onChange={(value) => setOptionId(value ? Number(value) : null)} />
         )}
         <CatalogFields fields={config?.fields ?? []} values={specifications.values ?? {}}
-          required={changed || Boolean(job.specifications.values)}
+          required={changed || Boolean(job.specifications.values && (type?.catalogKey !== "stempel" || specifications.values?.warna1))}
           onChange={(values) => updateSpecifications({ ...specifications, values })} />
       </div>
       {hasDimensions && (

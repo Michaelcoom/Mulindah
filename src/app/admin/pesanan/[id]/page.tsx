@@ -3,10 +3,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdminForm } from "@/components/admin-form";
 import { requireRole } from "@/lib/auth";
-import { formatRupiah, PAYMENT_METHOD, PRODUCTION_STATUS } from "@/lib/order-values";
+import { formatRupiah, paymentMethods, PRODUCTION_STATUS } from "@/lib/order-values";
 import { readInvoice, readNonnegativeInteger, readOrder, readProductTypes } from "@/lib/orders";
 import { saveCorrection } from "./actions";
-import { ProductFields } from "./product-fields";
+import { ProductFields } from "@/components/product-fields";
 
 export const metadata: Metadata = { title: "Koreksi pesanan" };
 
@@ -71,7 +71,7 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
                 Jenis pembayaran
                 <select aria-label="Jenis pembayaran" name="method" className="field-control" defaultValue={invoice.paymentMethod ?? ""}>
                   <option value="">Pilih jenis</option>
-                  {Object.entries(PAYMENT_METHOD).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  {paymentMethods(invoice.paymentMethod).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
               </label>
             </div>

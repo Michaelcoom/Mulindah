@@ -15,7 +15,9 @@ type FieldBase = { key: string; label: string; when?: { key: string; value: stri
 type Choice = FieldBase & { kind: "choice"; options: readonly string[] | { by: string; values: Record<string, readonly string[]> } };
 type Check = FieldBase & { kind: "check" };
 type Input = FieldBase & { kind: "text" | "integer" };
-export type CatalogField = Choice | Check | Input;
+export type CatalogField = Choice | Check | Input | (FieldBase & { kind: "stampColors" });
+export const STAMP_COLORS = ["Biru tua", "Ungu", "Merah", "Hijau", "Hitam", "Kuning", "Orange", "Pink"];
+export const STAMP_COLOR_KEYS = ["warna1", "warna2", "warna3"];
 type CatalogProduct = { group: string; dimensions?: "standard" | "positions"; fields?: readonly CatalogField[] };
 export type CatalogValues = Record<string, string | boolean>;
 export type PrintSize = { position: PrintPosition; width: string; height: string; unit: string };
@@ -84,6 +86,7 @@ const catalog: Record<string, CatalogProduct> = {
       Bulat: ["CBQ45", "CBQ42", "CBQ40", "CBQ35", "CBQ23"],
       Oval: ["CBOV45", "CBOV51"],
     } } },
+    { key: "warna", label: "Warna", kind: "stampColors" },
   ] },
   sablon: { group: APPAREL, dimensions: "positions" },
   bendera: { group: APPAREL, fields: [sides, choice("ukuran", "Ukuran", "90 × 60", "120 × 80", "150 × 100"), choice("rumbai", "Tepi", "Rumbai", "Polos")] },

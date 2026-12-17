@@ -84,7 +84,7 @@ async function seedDemo(db) {
         await tx.run(`INSERT INTO invoices (id, order_id, payment_method, payment_status, total_amount,
           paid_amount, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           `NOTA-DEMO-${number}`, orderId, "tunai", status, price * order.qty, paid, cashier, date, date);
-        await tx.run("INSERT INTO invoice_items (job_id, order_id, unit_price) VALUES (?, ?, ?)", jobId, orderId, price);
+        await tx.run("INSERT INTO invoice_items (invoice_id, job_id, order_id, unit_price) VALUES (?, ?, ?, ?)", `NOTA-DEMO-${number}`, jobId, orderId, price);
       }
     }
 

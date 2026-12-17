@@ -17,7 +17,7 @@ export function VisibilityButton({ invoice, id, invoiceId, hidden }: {
     setFailed(false);
     startTransition(async () => {
       try {
-        await setRecapHidden(invoice, id, !hidden);
+        await setRecapHidden(invoice, id, !hidden, invoiceId);
       } catch {
         setFailed(true);
       }

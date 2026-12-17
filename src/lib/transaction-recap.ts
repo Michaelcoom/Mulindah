@@ -15,7 +15,7 @@ export function paymentChanges(entry: {
   }];
 }
 
-export const transactionLabels = { invoice: "Nota dibuat", payment: "Pembayaran", adjustment: "Koreksi pembayaran" };
+export const transactionLabels = { invoice: "Nota dibuat", payment: "Pembayaran", adjustment: "Koreksi pembayaran", refund: "Pengembalian dana" };
 
 type Transaction = {
   id: number;
@@ -23,7 +23,7 @@ type Transaction = {
   orderId: number;
   invoiceId: string;
   customer: string;
-  status: PaymentStatus;
+  status: PaymentStatus | "batal";
   bon: number;
   hiddenInvoice: number;
   actor: string;
@@ -46,9 +46,10 @@ export async function readTransactionRecap(start: number, end: number, page: num
         CASE WHEN bon_spesial THEN total_amount - paid_amount ELSE 0 END AS bon, recap_hidden_by IS NOT NULL AS hiddenInvoice
       FROM invoice_status WHERE created_at >= ? AND created_at < ? AND (recap_hidden_by IS NOT NULL) = ?
       UNION ALL
-      SELECT p.id, p.kind, i.order_id, p.invoice_id, p.actor_id, p.created_at, p.amount, p.method, i.effective_status, 0,
+      SELECT p.id, p.kind, i.order_id, p.invoice_id, p.actor_id, p.created_at, p.amount, p.method,
+        CASE WHEN i.voided_at IS NOT NULL THEN 'batal' WHEN i.bon_spesial THEN 'bon_spesial' ELSE i.payment_status END, 0,
         i.recap_hidden_by IS NOT NULL
-      FROM payment_transactions p JOIN invoice_status i ON i.id = p.invoice_id
+      FROM payment_transactions p JOIN invoices i ON i.id = p.invoice_id
       WHERE p.created_at >= ? AND p.created_at < ? AND (p.recap_hidden_by IS NOT NULL OR i.recap_hidden_by IS NOT NULL) = ?
     ), totals AS (
       SELECT COALESCE(SUM(CASE WHEN kind = 'invoice' THEN amount END), 0) AS invoiceTotal, COALESCE(SUM(bon), 0) AS bonTotal,

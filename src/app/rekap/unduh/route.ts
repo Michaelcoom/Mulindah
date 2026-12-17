@@ -27,7 +27,7 @@ export async function GET(request: Request) {
   for (const entry of recap.transactions) {
     rows.push([
       { value: (entry.date + 8 * 3600000) / 86400000 + 25569, format: "dd/mm/yyyy hh:mm" },
-      entry.invoiceId, { value: entry.customer, type: String }, transactionLabels[entry.kind], PAYMENT_STATUS[entry.status],
+      entry.invoiceId, { value: entry.customer, type: String }, transactionLabels[entry.kind], entry.status === "batal" ? "Dibatalkan" : PAYMENT_STATUS[entry.status],
       entry.method ? PAYMENT_METHOD[entry.method] : null, entry.kind === "invoice" ? amount(entry.amount) : null,
       entry.kind === "invoice" ? null : amount(entry.amount), entry.bon ? amount(entry.bon) : null, entry.actor,
     ]);
