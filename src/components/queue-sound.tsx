@@ -9,7 +9,44 @@ const REQUEST_TIMEOUT_MS = 10000;
 
 type SoundState = "off" | "starting" | "on" | "paused";
 
-function playChime(audio: AudioContext, role: QueueRole, preview = false) {
+let cetakAlarm: Promise<AudioBuffer> | undefined;
+let playingAlarm: AudioBufferSourceNode | undefined;
+
+async function loadCetakAlarm(audio: AudioContext) {
+  const response = await fetch("/mixkit-slot-machine-payout-alarm-1996.wav", { signal: AbortSignal.timeout(8000) });
+  if (!response.ok) throw new Error("Alarm tidak tersedia.");
+  return audio.decodeAudioData(await response.arrayBuffer());
+}
+
+async function playChime(audio: AudioContext, role: QueueRole, preview = false) {
+  if (role === "cetak") {
+    try {
+      const buffer = await (cetakAlarm ??= loadCetakAlarm(audio));
+      if (audio.state !== "running") return;
+      // New SKs can arrive before the previous alarm has finished.
+      playingAlarm?.stop();
+      const source = audio.createBufferSource();
+      source.buffer = buffer;
+      const gain = audio.createGain();
+      source.connect(gain).connect(audio.destination);
+      const start = audio.currentTime;
+      if (preview) {
+        gain.gain.setValueAtTime(1, start + 0.9);
+        gain.gain.linearRampToValueAtTime(0, start + 1);
+      }
+      source.start(start, 0, preview ? 1 : buffer.duration);
+      playingAlarm = source;
+      source.onended = () => {
+        if (playingAlarm === source) playingAlarm = undefined;
+      };
+      return;
+    } catch {
+      // Keep the generated alarm available if the WAV cannot load or decode.
+      cetakAlarm = undefined;
+      if (audio.state !== "running") return;
+    }
+  }
+
   const start = audio.currentTime;
   const alarm = role === "cetak";
   const frequencies = alarm ? [880, 1320, 880, 1320, 880, 1320, 880, 1320] : [660, 880, 1100];
