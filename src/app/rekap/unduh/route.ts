@@ -20,6 +20,12 @@ export async function GET(request: Request) {
     ["Sisa Bon Spesial dari nota periode ini", amount(recap.bonTotal)],
   ];
   if (range.start < recap.paymentHistoryStart) summary.push(["Riwayat pembayaran mulai", formatDate(recap.paymentHistoryStart)]);
+  if (range.end > recap.paymentHistoryStart) {
+    summary.push([], ["Jenis pembayaran", "Masuk", "Pengurang", "Bersih"].map(heading));
+    for (const method of recap.methods) {
+      summary.push([method.label, amount(method.received), amount(method.deducted), amount(method.net)]);
+    }
+  }
   const rows: Row[] = [
     ["Waktu (UTC+8)", "Nota", "Pelanggan", "Transaksi", "Status nota saat ini", "Jenis pembayaran", "Nilai nota",
       "Pembayaran bersih", "Sisa Bon Spesial", "Akun"].map(heading),
@@ -33,7 +39,7 @@ export async function GET(request: Request) {
     ]);
   }
   const file = await writeXlsxFile([
-    { sheet: "Ringkasan", data: summary, columns: [{ width: 42 }, { width: 36 }] },
+    { sheet: "Ringkasan", data: summary, columns: [42, 36, 23, 23].map((width) => ({ width })) },
     { sheet: "Transaksi", data: rows, stickyRowsCount: 1,
       autoFilter: rows.length > 1 && { from: { row: 1, column: 1 }, to: { row: rows.length, column: rows[0].length } },
       columns: [22, 22, 35, 24, 23, 23, 21, 23, 22, 22].map((width) => ({ width })) },

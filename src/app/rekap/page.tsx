@@ -108,6 +108,28 @@ export default async function RecapPage({ searchParams }: { searchParams: Promis
           )}
         </section>
 
+        <section className="panel mt-6 overflow-hidden" aria-labelledby="payment-methods">
+          <div className="px-4 py-4 sm:px-5">
+            <h2 id="payment-methods" className="text-xl font-bold">Pembayaran per jenis</h2>
+            <p className="mt-1 text-sm text-muted">
+              {paymentHistoryAvailable ? "Jumlah bersih setelah koreksi dan pengembalian dana." : "Riwayat pembayaran belum tersedia untuk periode ini."}
+            </p>
+          </div>
+          {paymentHistoryAvailable && (
+            <dl className="flex flex-wrap gap-px border-t border-line bg-line">
+              {recap.methods.map(({ key, label, net, received, deducted }) => (
+                <div key={key} className="flex min-w-0 grow basis-full flex-wrap items-baseline justify-between gap-x-3 gap-y-1 bg-paper px-4 py-3 sm:basis-[calc(50%-1px)] sm:px-5 lg:basis-[calc(33.333%-1px)]">
+                  <dt className="text-sm font-semibold text-muted">{label}</dt>
+                  <dd className={`font-bold tabular-nums wrap-anywhere ${net < 0 ? "text-red-800" : ""}`}>{formatRupiah(net)}</dd>
+                  {deducted > 0 && <dd className="basis-full text-xs text-muted tabular-nums wrap-anywhere">
+                    Masuk {formatRupiah(received)} · Pengurang {formatRupiah(deducted)}
+                  </dd>}
+                </div>
+              ))}
+            </dl>
+          )}
+        </section>
+
         <section className="panel mt-6 overflow-hidden" aria-labelledby="transaction-history">
           <h2 id="transaction-history" className="border-b border-line p-4 text-xl font-bold sm:px-5">{hidden ? "Transaksi tersembunyi" : "Riwayat transaksi"}</h2>
           {recap.transactions.length ? (

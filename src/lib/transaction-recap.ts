@@ -1,7 +1,7 @@
 import "server-only";
 
 import { getDatabase, type SqlStatement } from "@/lib/db";
-import type { PaymentMethod, PaymentStatus } from "@/lib/order-values";
+import { PAYMENT_METHOD, type PaymentMethod, type PaymentStatus } from "@/lib/order-values";
 
 export function paymentChanges(entry: {
   invoiceId: string; actorId: number; amount: number; method: PaymentMethod | null; at: number; adjustment?: boolean;
@@ -32,8 +32,19 @@ type Transaction = {
   method: PaymentMethod | null;
 };
 
-type Totals = { bonTotal: number; invoiceTotal: number; paymentTotal: number; invoiceCount: number; entryCount: number; paymentHistoryStart: number };
+type Totals = { bonTotal: number; invoiceTotal: number; paymentTotal: number; invoiceCount: number; entryCount: number; paymentHistoryStart: number; methodSummary: string };
 type RecapRow = Totals & (Transaction | { id: null });
+
+function paymentBreakdown(summary: string) {
+  const amounts = JSON.parse(summary) as Record<string, [number, number]>;
+  const methods: [string, string][] = Object.entries(PAYMENT_METHOD).filter(([key]) =>
+    key !== "hutang" && (key !== "transfer" || amounts.transfer));
+  if (amounts.unknown) methods.push(["unknown", "Tanpa jenis pembayaran"]);
+  return methods.map(([key, label]) => {
+    const [received, deducted] = amounts[key] ?? [0, 0];
+    return { key, label, received, deducted, net: received - deducted };
+  });
+}
 
 export const RECAP_PAGE_SIZE = 25;
 
@@ -52,9 +63,15 @@ export async function readTransactionRecap(start: number, end: number, page: num
         i.recap_hidden_by IS NOT NULL
       FROM payment_transactions p JOIN invoices i ON i.id = p.invoice_id
       WHERE p.created_at >= ? AND p.created_at < ? AND (p.recap_hidden_by IS NOT NULL OR i.recap_hidden_by IS NOT NULL) = ?
+    ), by_method AS (
+      SELECT COALESCE(method, 'unknown') AS method,
+        SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END) AS received,
+        SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END) AS deducted
+      FROM entries WHERE kind <> 'invoice' GROUP BY method
     ), totals AS (
       SELECT COALESCE(SUM(CASE WHEN kind = 'invoice' THEN amount END), 0) AS invoiceTotal, COALESCE(SUM(bon), 0) AS bonTotal,
         COALESCE(SUM(CASE WHEN kind <> 'invoice' THEN amount END), 0) AS paymentTotal,
+        (SELECT json_group_object(method, json_array(received, deducted)) FROM by_method) AS methodSummary,
         COUNT(CASE WHEN kind = 'invoice' THEN 1 END) AS invoiceCount, COUNT(*) AS entryCount,
         (SELECT started_at FROM payment_history_start WHERE id = 1) AS paymentHistoryStart
       FROM entries
@@ -71,6 +88,7 @@ export async function readTransactionRecap(start: number, end: number, page: num
   const { invoiceTotal, bonTotal, paymentTotal, invoiceCount, entryCount, paymentHistoryStart } = rows[0];
   return {
     invoiceTotal, bonTotal, paymentTotal, invoiceCount, paymentHistoryStart,
+    methods: paymentBreakdown(rows[0].methodSummary),
     lastPage: Math.max(1, Math.ceil(entryCount / RECAP_PAGE_SIZE)),
     transactions: rows.filter((row): row is Totals & Transaction => row.id !== null),
   };
