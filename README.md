@@ -54,9 +54,11 @@ For a manual Windows configuration, note the current subnet, gateway, and DNS fr
 ## Run the shop workflow
 
 - **Designer** creates SKs. **Desain Jadi** accepts files immediately and waits at **Menunggu nota** until Kasir saves the nota, even when it is still unpaid. A revision that voids the nota returns unstarted Desain Jadi items to Kasir. Foto and Konter still go directly to Cetak. Items needing design work still require payment approval and design completion.
-- **Kasir** creates the nota, records payment, and scans at pickup after full payment. Use **Tambah diskon** to apply a percentage or a rupiah amount to the whole nota. Adjust **Harga akhir** to round the total. The nota stores the actual rupiah discount after rounding. **Edit nota** can change or remove it later.
+- **Admin** can set optional unit prices in **Admin → Jenis dan subjenis** or **Stok**. The first matching price wins in this order — active stock variant, subjenis, active general stock, then jenis. Prices apply per ordered unit, independent of how many pieces are deducted from stock. Leave a field blank to fall back to the next price. Zero means free.
+- **Kasir** creates the nota, records payment, and scans at pickup after full payment. New notas fill in the saved unit price or leave an editable field if no price is set. Use **Harga khusus** for a one-off price on a line and **Pakai harga standar** to undo it. Changing a default leaves saved notas unchanged.
+- Use **Tambah diskon** to apply a percentage or a rupiah amount to the whole nota, including any special prices. Adjust **Harga akhir** to round the total. The nota stores the actual rupiah discount after rounding. **Edit nota** can change or remove it later.
 - **Cetak** downloads production files and enters the operator's name to print an SK. Opening the print dialog moves the SK to **Sedang diproses**. Tap the bell in **Ruang cetak** to enable sound for new SKs.
-- **Pick-Up** opens directly on **Scan SK**. Scan the SK when production finishes to mark it **Sudah bisa diambil**. Kasir records collection when the customer arrives.
+- **Pick-Up** opens directly on **Scan SK Siap Ambil**. Scan the SK when production finishes to mark it **Sudah bisa diambil**. Kasir uses **Scan Pengambilan** when the customer arrives.
 - **Admin** manages accounts and the product catalog. Open a detail page through **Pesanan** for **Koreksi pesanan** and **Riwayat pesanan**. For unpaid pickup, open **Scan** and enter a reason in the admin override.
 
 Choose the 80 mm roll size in the printer driver, use 100% scale, and turn off browser headers and footers.
@@ -72,6 +74,14 @@ Choose the 80 mm roll size in the printer driver, use 100% scale, and turn off b
 Opening the site in a regular browser still requires confirmation in the [browser print dialog](https://developer.mozilla.org/en-US/docs/Web/API/Window/print).
 
 On a tablet, open the HTTPS site, tap **Scan dengan kamera**, and allow camera access. Hold one SK QR code inside the frame. Pick-Up can scan the next SK immediately. Tap **Tutup kamera** to stop. Kasir and Admin reopen the camera for each collection. For a USB scanner, use keyboard mode and send Enter after the SKid. You can also type the SKid and press Enter.
+
+## Track inventory
+
+Only Admin can open **Stok**, see balances and history, or download the Excel count sheet. Choose **Tambah produk** and select a finished product from the SK catalog. Enter the opening balance, minimum balance and pieces deducted per ordered unit. For Stempel, X-Banner and Roll Banner you can track a specific code, material or size. An active variant takes priority over the general product balance.
+
+- When the completion scan moves an SK to **Selesai**, each tracked line deducts its quantity multiplied by its configured rate. Three units at two pieces each deduct six pieces. A balance of four becomes **−2 pcs** under **Minus**. The SK can still finish.
+- Unconfigured products and previously completed SKs start without deductions. Repeat scans and customer collection do not deduct twice. Admin corrections to tracked quantities use the original rate. Reopening a tracked line restores the deduction. Deleting an order keeps the recorded usage.
+- Use **Stok masuk** for deliveries and **Ganti stok** to set the balance to the physical count and record the reason. **Riwayat stok** shows the operator, date, SK reference where applicable, change and resulting balance. Use **Refresh** to see changes from another device.
 
 ## Run automatically at Windows startup
 

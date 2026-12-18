@@ -8,7 +8,7 @@ import { requireRole } from "@/lib/auth";
 import { readDashboard } from "@/lib/dashboard";
 import { isApproved, PRODUCTION_STATUS } from "@/lib/order-values";
 import { readActiveFiles, readRecentOperators } from "@/lib/production";
-import { canCreateOrders, DASHBOARD_ROLES, isRole, ROLE_LABEL, type Role } from "@/lib/roles";
+import { canCreateOrders, DASHBOARD_ROLES, isRole, ROLE_LABEL, SCAN_LABEL, type Role } from "@/lib/roles";
 import { PHOTO_KEY } from "@/lib/catalog";
 import { OperatorPrint } from "./operator-print";
 
@@ -58,7 +58,7 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{view.title}</h1>
           {canCreateOrders(user.role) && <Link href="/pesanan/baru" className="action-primary">Pesanan baru</Link>}
-          {user.role === "kasir" && <Link href="/scan" className="action-primary">Scan SK</Link>}
+          {user.role === "kasir" && <Link href="/scan" className="action-primary">{SCAN_LABEL.kasir}</Link>}
         </div>
         {user.role === "admin" && (
           <nav aria-label="Dasbor per peran" className="mt-5 flex flex-wrap gap-1.5">

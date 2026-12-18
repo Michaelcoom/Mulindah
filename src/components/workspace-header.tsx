@@ -3,10 +3,10 @@ import { logout } from "@/app/login/actions";
 import { QueueSound } from "@/components/queue-sound";
 import { Brand } from "@/components/brand";
 import type { SessionUser } from "@/lib/auth";
-import { ROLE_LABEL } from "@/lib/roles";
+import { ROLE_LABEL, SCAN_LABEL } from "@/lib/roles";
 
 export function WorkspaceHeader({ user, page = "dashboard", queueCursor, printQueueSize }: {
-  user: SessionUser; queueCursor?: number; printQueueSize?: number; page?: "dashboard" | "orders" | "scan" | "recap" | "admin";
+  user: SessionUser; queueCursor?: number; printQueueSize?: number; page?: "dashboard" | "orders" | "scan" | "recap" | "admin" | "stock";
 }) {
   const linkClass = "rounded-lg px-3 py-2 text-sm font-semibold text-muted hover:text-accent aria-[current=page]:bg-surface aria-[current=page]:text-accent";
 
@@ -23,10 +23,15 @@ export function WorkspaceHeader({ user, page = "dashboard", queueCursor, printQu
             <Link href="/pesanan" aria-current={page === "orders" ? "page" : undefined} className={linkClass}>Pesanan</Link>
           )}
           {(user.role === "admin" || user.role === "kasir" || user.role === "pickup") && (
-            <Link href="/scan" aria-current={page === "scan" ? "page" : undefined} className={linkClass}>Scan</Link>
+            <Link href="/scan" aria-current={page === "scan" ? "page" : undefined} className={linkClass}>
+              {user.role === "admin" ? "Scan" : SCAN_LABEL[user.role]}
+            </Link>
           )}
           {(user.role === "kasir" || user.role === "admin") && (
             <Link href="/rekap" aria-current={page === "recap" ? "page" : undefined} className={linkClass}>Rekap transaksi</Link>
+          )}
+          {user.role === "admin" && (
+            <Link href="/stok" aria-current={page === "stock" ? "page" : undefined} className={linkClass}>Stok</Link>
           )}
           {user.role === "admin" && (
             <Link href="/admin" aria-current={page === "admin" ? "page" : undefined} className={linkClass}>Admin</Link>

@@ -1,33 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { registerHooks } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
+import { db } from "./shop-db.mjs";
 
-// Resolve the Next.js server module marker and project aliases in Node's test runner.
-registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier === "server-only") return { shortCircuit: true, url: "data:text/javascript," };
-    if (specifier.startsWith("@/lib/")) return next(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context);
-    return next(specifier, context);
-  },
-});
-
-const { getDatabase } = await import("../src/lib/db.ts");
 const { createOrder, createInvoice, readInvoice, readOrder } = await import("../src/lib/orders.ts");
 const { correctInvoicePrices, reviseJob } = await import("../src/lib/order-corrections.ts");
 const { readDashboard, readQueueArrivals } = await import("../src/lib/dashboard.ts");
-const directory = mkdtempSync(join(tmpdir(), "mulindah-cashier-"));
-process.env.SHOP_DATA_DIR = directory;
-delete process.env.TURSO_DATABASE_URL;
-delete process.env.TURSO_AUTH_TOKEN;
-delete process.env.VERCEL;
-const db = await getDatabase();
-after(() => {
-  db.close();
-  rmSync(directory, { recursive: true, force: true });
-});
+const { readRupiah, optionalUnitPrice } = await import("../src/lib/form-values.ts");
 
 const designer = { id: 1, username: "designer", role: "designer" };
 const kasir = { id: 2, username: "kasir", role: "kasir" };
@@ -48,6 +26,20 @@ async function orderWithPrices(items) {
   for (const job of jobs) form.set(`price:${job.id}`, "10000");
   return { id, jobs, form };
 }
+
+test("Rupiah fields accept grouped whole amounts without changing their value", () => {
+  assert.equal(readRupiah("1,250,000"), 1250000);
+  assert.equal(readRupiah("1250000"), 1250000);
+  assert.equal(readRupiah("0"), 0);
+  for (const input of ["", "12,34", "2,000.50", "-1", "1e4", "9,007,199,254,740,992"]) {
+    assert.equal(readRupiah(input), null);
+  }
+  const form = new FormData();
+  form.set("unitPrice", "50,000");
+  assert.deepEqual(optionalUnitPrice(form), { price: 50000 });
+  form.set("unitPrice", "");
+  assert.deepEqual(optionalUnitPrice(form), { price: null });
+});
 
 test("Desain Jadi waits for a valid nota, releases one grouped sheet and waits again after revision", async () => {
   const { id, jobs, form } = await orderWithPrices([item, item]);
@@ -96,4 +88,53 @@ test("Discount changes preserve unit prices, actual money received and remaining
   assert.equal(invoice.paid, 37000);
   assert.equal(prices.get(jobs[0].id), 10000);
   assert.equal(await db.value("SELECT COUNT(*) FROM payment_transactions WHERE invoice_id = ?", saved.id), 1);
+});
+
+test("New notas combine standard, special and manual prices before discount and preserve saved amounts", async () => {
+  const banner = await db.value("SELECT id FROM product_types WHERE catalog_key = 'x-banner'");
+  const line = (bahan) => ({ ...item, productTypeId: banner, specifications: { values: { bahan } } });
+  const { id, jobs, form } = await orderWithPrices([line("Albatros"), line("Baliho"), item]);
+  const defaults = async () => (await readOrder(id, undefined, true)).jobs.map((job) => job.defaultPrice);
+  assert.deepEqual(await defaults(), [null, null, null]);
+  await db.run("UPDATE product_types SET unit_price = 50000 WHERE id = ?", banner);
+  assert.deepEqual(await defaults(), [50000, 50000, null]);
+  const { changeStock } = await import("../src/lib/inventory.ts");
+  for (const [variant, perUnit, unitPrice] of [["", 3, 60000], ["Albatros", 2, 75000]]) {
+    const stock = new FormData();
+    const fields = { action: "create", productId: banner, variant, perUnit, unitPrice, minimum: 0, initial: 0 };
+    for (const [name, value] of Object.entries(fields)) stock.set(name, value);
+    assert.ok((await changeStock({ ...designer, role: "admin" }, stock)).message);
+  }
+  assert.deepEqual(await defaults(), [75000, 60000, null]);
+  assert.equal((await readOrder(id)).jobs[0].defaultPrice, undefined);
+  form.delete(`price:${jobs[0].id}`);
+  form.set(`standard:${jobs[0].id}`, "60000");
+  await assert.rejects(createInvoice(kasir, id, form), /sudah berubah/);
+  form.set(`standard:${jobs[0].id}`, "75000");
+  form.set(`price:${jobs[1].id}`, "55,000");
+  form.set("discount", "15000");
+  await createInvoice(kasir, id, form);
+  assert.deepEqual(await defaults(), [75000, 60000, null]);
+  await db.run("UPDATE stock_items SET unit_price = 99999 WHERE product_type_id = ?", banner);
+  const { invoice, prices } = await readInvoice(id);
+  assert.deepEqual(jobs.map((job) => prices.get(job.id)), [75000, 55000, 10000]);
+  assert.equal(invoice.total, 265000);
+  assert.equal(invoice.discount, 15000);
+});
+
+test("An explicit zero subjenis price is valid and clearing it restores the product price", async () => {
+  const option = await db.run("INSERT INTO product_options(product_type_id, name, unit_price) VALUES (?, 'Contoh', 0)", productTypeId);
+  await db.run("UPDATE product_types SET unit_price = 25000 WHERE id = ?", productTypeId);
+  const optionId = Number(option.lastInsertRowid);
+  const { id, jobs, form } = await orderWithPrices([{ ...item, optionId }, item]);
+  const defaults = async () => (await readOrder(id, undefined, true)).jobs.map((job) => job.defaultPrice);
+  assert.deepEqual(await defaults(), [0, 25000]);
+  jobs.forEach((job, i) => {
+    form.delete(`price:${job.id}`);
+    form.set(`standard:${job.id}`, i === 0 ? "0" : "25000");
+  });
+  await createInvoice(kasir, id, form);
+  await db.run("UPDATE product_options SET unit_price = NULL WHERE id = ?", optionId);
+  assert.deepEqual(await defaults(), [25000, 25000]);
+  assert.equal((await readInvoice(id)).invoice.total, 50000);
 });

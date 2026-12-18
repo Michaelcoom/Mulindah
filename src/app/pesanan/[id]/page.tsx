@@ -16,6 +16,7 @@ import { isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS } from "@/lib/catalog"
 import { canCreateOrders } from "@/lib/roles";
 import { canReviseJob } from "@/lib/order-corrections";
 import { deletionVersion } from "@/lib/order-deletion";
+import { variantField } from "@/lib/stock-values";
 import { DeleteOrderButton } from "./delete-order-button";
 
 export const metadata: Metadata = { title: "Detail pesanan" };
@@ -26,7 +27,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   if (!orderId) notFound();
   const canManageNota = user.role === "admin" || user.role === "kasir";
   const [result, billing, previous] = await Promise.all([
-    readOrder(orderId), canManageNota ? readInvoice(orderId) : null, canManageNota ? pendingReturn(orderId) : undefined,
+    readOrder(orderId, undefined, canManageNota), canManageNota ? readInvoice(orderId) : null, canManageNota ? pendingReturn(orderId) : undefined,
   ]);
   if (!result) notFound();
 
@@ -39,7 +40,10 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   const invoiceJobs = jobs.map((job) => {
     const { id, sheetId, product, option, quantity } = job;
     const lines = groups.get(sheetId)!;
-    return { id, sheetId, product, option, quantity, price: billing?.prices.get(id), item: lines.length > 1 ? lines.indexOf(job) + 1 : null };
+    const field = variantField(job.catalogKey);
+    const variant = field && String(job.specifications.values?.[field] ?? "");
+    return { id, sheetId, product, option, variant, quantity, price: billing?.prices.get(id),
+      defaultPrice: billing ? undefined : job.defaultPrice, item: lines.length > 1 ? lines.indexOf(job) + 1 : null };
   });
 
   return (

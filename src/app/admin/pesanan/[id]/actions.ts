@@ -35,6 +35,8 @@ function refreshOrder(orderId: number) {
   revalidatePath("/nota/[id]/cetak", "page");
   revalidatePath("/sk/[id]/cetak", "page");
   revalidatePath("/scan");
+  revalidatePath("/stok");
+  revalidatePath("/stok/riwayat");
 }
 
 export async function deleteOrder(orderId: number, version: string, _state: string, form: FormData) {

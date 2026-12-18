@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdminForm } from "@/components/admin-form";
+import { RupiahInput } from "@/components/rupiah-input";
 import { requireRole } from "@/lib/auth";
 import { formatRupiah, paymentMethods, PRODUCTION_STATUS } from "@/lib/order-values";
 import { readInvoice, readNonnegativeInteger, readOrder, readProductTypes } from "@/lib/orders";
@@ -40,7 +41,10 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
             <input type="hidden" name={`${job.id}:revision`} value={job.updatedAt} />
             <ProductFields key={job.updatedAt} job={job} products={products} />
             <div className="mt-3 grid gap-3 sm:grid-cols-[10rem_1fr]">
-              <NumberField name={`${job.id}:quantity`} label="Jumlah" value={job.quantity} min={1} />
+              <label className="grid gap-1.5 text-sm font-semibold">
+                Jumlah
+                <input name={`${job.id}:quantity`} type="number" min="1" step="1" required defaultValue={job.quantity} className="field-control" />
+              </label>
               <label className="grid gap-1.5 text-sm font-semibold">
                 Catatan
                 <textarea key={job.notes} name={`${job.id}:notes`} className="field-control" rows={2} maxLength={1000} defaultValue={job.notes} />
@@ -57,7 +61,7 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
               </label>
               <TextField name={`${job.id}:designer`} label="Designer" value={job.designerUsername} max={48} />
               <TextField name={`${job.id}:operator`} label="Dicetak oleh" value={job.printedBy ?? ""} max={80} optional />
-              {billing && <NumberField name={`${job.id}:price`} label="Harga satuan (Rp)" value={billing.prices.get(job.id)} />}
+              {billing && <MoneyField name={`${job.id}:price`} label="Harga satuan (Rp)" value={billing.prices.get(job.id)} />}
             </div>
           </fieldset>
         ))}
@@ -72,7 +76,7 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
             </label>
             <input type="hidden" name="invoiceRevision" value={invoice.updatedAt} />
             <div className="grid gap-3 sm:grid-cols-2">
-              <NumberField name="paid" label="Jumlah dibayar (Rp)" value={invoice.paid} />
+              <MoneyField name="paid" label="Jumlah dibayar (Rp)" value={invoice.paid} />
               <label className="grid gap-1.5 text-sm font-semibold">
                 Jenis pembayaran
                 <select aria-label="Jenis pembayaran" name="method" className="field-control" defaultValue={invoice.paymentMethod ?? ""}>
@@ -101,10 +105,8 @@ function TextField({ name, label, value, max, type = "text", optional = false }:
   </label>;
 }
 
-function NumberField({ name, label, value, min = 0, step = "1" }: {
-  name: string; label: string; value?: number; min?: number; step?: string;
-}) {
+function MoneyField({ name, label, value }: { name: string; label: string; value?: number }) {
   return <label className="grid gap-1.5 text-sm font-semibold">{label}
-    <input name={name} type="number" min={min} step={step} required defaultValue={value} className="field-control" />
+    <RupiahInput key={value} name={name} required defaultValue={value} />
   </label>;
 }

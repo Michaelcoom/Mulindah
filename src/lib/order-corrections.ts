@@ -1,7 +1,7 @@
 import "server-only";
 
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
-import { formText, validCustomerName, validPhoneNumber } from "@/lib/form-values";
+import { formText, readRupiah, validCustomerName, validPhoneNumber } from "@/lib/form-values";
 import { insertHistory, recordHistory } from "@/lib/history";
 import { cashMethod, cashStatus, isApproved, isSettled, PAYMENT_METHOD, PRODUCTION_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { canSelectProduct, discountedTotal, OrderInputError, readInvoice, readInvoicePrices, readJobSpecifications, readNonnegativeInteger, readOrder, readProductTypes, validDimensions, type Job, type ProductType } from "@/lib/orders";
@@ -10,6 +10,7 @@ import { deletePickupFiles, queuePickupFileDeletion } from "@/lib/production-fil
 import { paymentChanges } from "@/lib/transaction-recap";
 import { catalogProduct, initialProductionStatus, skipsDesign, PHOTO_KEY } from "@/lib/catalog";
 import type { SessionUser } from "@/lib/auth";
+import { isFinished, syncFinishedStock } from "@/lib/stock-completion";
 
 type FieldValues = Record<string, string | number | null>;
 type HistoryContext = { actorId: number; orderId: number; jobId?: string; reason?: string; at: number };
@@ -97,7 +98,7 @@ function readCorrection(job: Job, form: FormData, products: ProductType[], bille
   if (!isUsername(designer) || operator.length > 80 || /[\u0000-\u001f\u007f]/.test(operator)) {
     throw new OrderInputError(`Periksa nama designer dan operator untuk ${job.id}.`);
   }
-  const price = billed ? readNonnegativeInteger(field("price")) : null;
+  const price = billed ? readRupiah(field("price")) : null;
   if (billed && price === null) throw new OrderInputError(`Isi harga satuan untuk ${job.id}.`);
 
   return { ...line, status: status as ProductionStatus, designer, operator, price };
@@ -223,7 +224,7 @@ const upsertPrice = `INSERT INTO invoice_items (invoice_id, job_id, order_id, un
   ON CONFLICT(invoice_id, job_id) DO UPDATE SET unit_price = excluded.unit_price`;
 
 function readCorrectedPayment(form: FormData, total: number, previous: PaymentStatus, previousMethod: PaymentMethod | null, previousPaid: number) {
-  const paid = readNonnegativeInteger(form.get("paid"));
+  const paid = readRupiah(form.get("paid"));
   const method = formText(form.get("method"));
   if (!Number.isSafeInteger(total)) throw new OrderInputError("Total nota terlalu besar.");
   if (paid === null || (paid > total && paid !== previousPaid)) throw new OrderInputError("Jumlah dibayar harus antara Rp0 dan total nota.");
@@ -339,6 +340,9 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
 
     if (changed) {
       await regroupOpenSheets(db, jobs);
+      await syncFinishedStock(db, actorId, at, lines
+        .filter(({ job, status }) => isFinished(job.productionStatus) || isFinished(status))
+        .map(({ job }) => ({ id: job.id, wasFinished: isFinished(job.productionStatus) })));
       await db.run("UPDATE orders SET customer_name = ?, phone_number = ?, updated_at = ? WHERE id = ?", customerName, phoneNumber, at, orderId);
     }
     return { changed, pickedUpJobs: lines.filter(({ status }) => status === "diambil").map(({ job }) => job.id) };

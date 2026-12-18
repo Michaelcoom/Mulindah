@@ -6,6 +6,8 @@ import { isInvoiceId, isJobId, isSettled, type PaymentStatus, type ProductionSta
 import { getDatabase } from "@/lib/db";
 import { insertHistory } from "@/lib/history";
 import { deletePickupFiles } from "@/lib/production-files";
+import { syncFinishedStock } from "@/lib/stock-completion";
+import { OrderInputError } from "@/lib/orders";
 
 type ScanJob = { id: string; customerName: string; orderId: number };
 
@@ -69,10 +71,14 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
         from: item.status, to: next, reason: paymentBlocked ? overrideReason : undefined, at: now,
       })),
     ]);
+    if (forPrint) await syncFinishedStock(db, user.id, now, active.map(({ id }) => ({ id, wasFinished: false })));
     return {
       status: "success", title: forPrint ? "Sudah bisa diambil" : "Pesanan sudah diambil",
       message: paymentBlocked ? "Pengambilan dicatat dengan alasan dari admin." : undefined, ...context,
     };
+  }).catch((error: unknown) => {
+    if (error instanceof OrderInputError) return rejection(error.message, id);
+    throw error;
   });
 
   if (result === "picked-up") {
@@ -81,6 +87,10 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
   }
 
   if (result.status === "success") {
+    if (forPrint) {
+      revalidatePath("/stok");
+      revalidatePath("/stok/riwayat");
+    }
     revalidatePath("/dashboard/[role]", "page");
     revalidatePath(`/pesanan/${result.orderId}`);
     revalidatePath("/sk/[id]/cetak", "page");

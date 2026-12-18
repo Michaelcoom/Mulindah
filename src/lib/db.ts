@@ -67,7 +67,7 @@ function queries(execute: Execute, exec: (sql: string) => Promise<void>) {
 }
 
 export type DatabaseQueries = ReturnType<typeof queries>;
-type DatabaseTransaction = DatabaseQueries & { batch: (statements: SqlStatement[]) => Promise<void> };
+export type DatabaseTransaction = DatabaseQueries & { batch: (statements: SqlStatement[]) => Promise<void> };
 type ShopDatabase = DatabaseQueries & { transaction: RunInTransaction; close: () => void };
 
 const runtime = globalThis as typeof globalThis & { mulindahDatabase?: Promise<ShopDatabase> };
@@ -75,7 +75,7 @@ const migrations = [
   "001-initial.sql", "002-order-entry.sql", "003-production.sql", "004-pickup-file-cleanup.sql", "005-transaction-recap.sql",
   "006-product-catalog.sql", "007-billing-and-recap.sql", "008-pickup-role.sql", "009-invoice-revisions.sql",
   "010-order-maintenance.sql", "011-hutang.sql", "012-invoice-prices.sql", "013-burn-cd.sql",
-  "014-work-sheets.sql", "015-cashier.sql",
+  "014-work-sheets.sql", "015-cashier.sql", "016-inventory.sql", "017-unit-prices.sql",
 ];
 
 function openLocalDatabase(): ShopDatabase {

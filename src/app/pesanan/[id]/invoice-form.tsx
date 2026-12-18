@@ -1,16 +1,20 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { RupiahInput } from "@/components/rupiah-input";
 import { saveInvoice, saveInvoicePrices, savePayment } from "@/app/pesanan/actions";
 import { formatRupiah, paymentMethods, PAYMENT_STATUS, type PaymentStatus } from "@/lib/order-values";
 import type { Invoice, Job, PendingReturn } from "@/lib/orders";
 import { printInvoice } from "./print-invoice";
 
-type InvoiceJob = Pick<Job, "id" | "sheetId" | "product" | "option" | "quantity"> & { price?: number; item: number | null };
+type InvoiceJob = Pick<Job, "id" | "sheetId" | "product" | "option" | "quantity" | "defaultPrice"> & {
+  price?: number; variant?: string; item: number | null;
+};
 
 function usePricing(jobs: InvoiceJob[], savedDiscount = 0) {
-  const [prices, setPrices] = useState<Record<string, string>>(() =>
-    Object.fromEntries(jobs.map((job) => [job.id, String(job.price ?? "")])));
+  const [overrides, setOverrides] = useState<Record<string, string | undefined>>({});
+  const prices = Object.fromEntries(jobs.map((job) =>
+    [job.id, overrides[job.id] ?? String(job.price ?? job.defaultPrice ?? "")]));
   const [amount, setAmount] = useState<string | null>(savedDiscount ? String(savedDiscount) : null);
   const [percent, setPercent] = useState(!savedDiscount);
   const [manual, setManual] = useState<string | null>(null);
@@ -25,26 +29,51 @@ function usePricing(jobs: InvoiceJob[], savedDiscount = 0) {
     setManual(null);
   }
 
-  function changePrice(id: string, value: string) {
-    setPrices({ ...prices, [id]: value });
-    setManual(null);
+  function changePrice(job: InvoiceJob, value: string | undefined) {
+    setOverrides((current) => ({ ...current, [job.id]: value }));
+    if (Number(prices[job.id]) !== Number(value ?? job.defaultPrice)) setManual(null);
   }
 
-  return { prices, changePrice, amount, changeDiscount, percent, setPercent, manual, setManual, subtotal, total, discount, changed };
+  return { prices, overrides, changePrice, amount, changeDiscount, percent, setPercent, manual, setManual, subtotal, total, discount, changed };
 }
 
 function PriceFields({ jobs, pricing }: { jobs: InvoiceJob[]; pricing: ReturnType<typeof usePricing> }) {
   const { prices, changePrice, amount, changeDiscount, percent, setPercent, manual, setManual, subtotal, total, discount } = pricing;
   return (
     <div className="grid gap-3">
-      {jobs.map((job) => (
-        <label key={job.id} className="grid gap-1.5 text-sm font-semibold">
-          Harga satuan {job.product}{job.option && ` · ${job.option}`} (Rp)
-          <span className="text-sm font-normal text-muted">{job.sheetId}{job.item && ` · Item ${job.item}`} · {job.quantity} unit</span>
-          <input className="field-control" name={`price:${job.id}`} type="number" inputMode="numeric" min="0" step="1" required
-            value={prices[job.id]} onChange={(event) => changePrice(job.id, event.target.value)} />
-        </label>
-      ))}
+      {jobs.map((job) => {
+        const preset = job.defaultPrice;
+        const special = preset != null && pricing.overrides[job.id] !== undefined;
+        const product = [job.product, job.option, job.variant].filter(Boolean).join(" · ");
+        const label = `Harga satuan ${product} (Rp)`;
+        return (
+          <div key={job.id} className="grid min-w-0 gap-1.5 text-sm font-semibold">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="wrap-anywhere">{label}</span>
+              {preset != null && (
+                <button type="button" className="cursor-pointer text-accent hover:underline"
+                  onClick={() => changePrice(job, special ? undefined : String(preset))}>
+                  {special ? "Pakai harga standar" : "Harga khusus"}
+                </button>
+              )}
+            </div>
+            <span className="font-normal text-muted">{job.sheetId}{job.item && ` · Item ${job.item}`} · {job.quantity} unit</span>
+            {preset != null && !special ? (
+              <div className="flex flex-wrap justify-between gap-2 rounded-lg bg-surface px-3 py-2.5 tabular-nums">
+                <input type="hidden" name={`standard:${job.id}`} value={preset} />
+                <span>{formatRupiah(preset)} × {job.quantity}</span>
+                <strong>{formatRupiah(preset * job.quantity)}</strong>
+              </div>
+            ) : (
+              <>
+                <RupiahInput aria-label={label} name={`price:${job.id}`} required autoFocus={special} selectOnFocus={special}
+                  value={prices[job.id]} onValueChange={(value) => changePrice(job, value)} />
+                {special && <span className="font-normal text-muted">Harga standar {formatRupiah(preset)}. Perubahan hanya untuk nota ini.</span>}
+              </>
+            )}
+          </div>
+        );
+      })}
       <input type="hidden" name="discount" value={discount} />
       {amount === null ? (
         <button type="button" className="action-secondary justify-self-start" onClick={() => changeDiscount("")}>+ Tambah diskon</button>
@@ -55,9 +84,12 @@ function PriceFields({ jobs, pricing }: { jobs: InvoiceJob[]; pricing: ReturnTyp
             <button type="button" className="cursor-pointer font-semibold text-accent hover:underline" onClick={() => changeDiscount(null)}>Hapus diskon</button>
           </div>
           <div className="flex items-center gap-2">
-            <input className="field-control" aria-label="Diskon" autoFocus type="number" inputMode={percent ? "decimal" : "numeric"}
-              min="0" max={percent ? 100 : subtotal} step={percent ? "0.01" : "1"} placeholder="0"
-              value={amount} onChange={(event) => changeDiscount(event.target.value)} />
+            {percent ? (
+              <input className="field-control" aria-label="Diskon" autoFocus type="number" inputMode="decimal"
+                min="0" max="100" step="0.01" placeholder="0" value={amount} onChange={(event) => changeDiscount(event.target.value)} />
+            ) : (
+              <RupiahInput aria-label="Diskon" autoFocus max={subtotal} placeholder="0" value={amount} onValueChange={changeDiscount} />
+            )}
             <select aria-label="Jenis diskon" className="field-control w-24 shrink-0" value={percent ? "%" : "Rp"}
               onChange={(event) => { setPercent(event.target.value === "%"); changeDiscount(""); }}>
               <option>%</option><option>Rp</option>
@@ -69,8 +101,7 @@ function PriceFields({ jobs, pricing }: { jobs: InvoiceJob[]; pricing: ReturnTyp
           </div>
           <label className="grid gap-1.5 font-semibold">
             Harga akhir (Rp)
-            <input className="field-control" type="number" inputMode="numeric" min="0" max={subtotal} step="1" required
-              value={manual ?? total} onChange={(event) => setManual(event.target.value)} />
+            <RupiahInput max={subtotal} required value={manual ?? total} onValueChange={setManual} />
           </label>
           {manual === null ? <p className="text-muted">Ubah harga akhir untuk membulatkan total.</p> : (
             <button type="button" className="cursor-pointer justify-self-start font-semibold text-accent hover:underline"
@@ -235,8 +266,7 @@ function PaymentForm({ orderRevision, jobs, invoice, previous, action, pending, 
         {status === "dp" && (
           <label className="grid gap-1.5 text-sm font-semibold">
             Total uang muka (Rp)
-            <input name="paidAmount" className="field-control" type="number" inputMode="numeric" min="1" step="1" required
-              value={deposit} onChange={(event) => setDeposit(event.target.value)} />
+            <RupiahInput name="paidAmount" min={1} required value={deposit} onValueChange={setDeposit} />
           </label>
         )}
         {(!invoice || remaining !== (invoice.paymentStatus === "bon_spesial" ? 0 : Math.max(0, invoice.total - invoice.paid))) && (

@@ -12,6 +12,11 @@ export const ROLE_LABEL: Record<Role, string> = {
   pickup: "Pick-Up",
 };
 
+export const SCAN_LABEL = {
+  pickup: "Scan SK Siap Ambil",
+  kasir: "Scan Pengambilan",
+};
+
 export function roleHome(role: Role) {
   return role === "pickup" ? "/scan" : `/dashboard/${role}`;
 }
