@@ -58,7 +58,7 @@ export async function openOperatorPrint(jobId: string, printId: number): Promise
   return { error: null };
 }
 
-export async function recordReceiptPrint(kind: "nota" | "sk", id: string, batchRevision?: number) {
+export async function recordReceiptPrint(kind: "nota" | "sk", id: string, revision?: number) {
   const user = await requireRole("admin", "kasir");
   if ((kind !== "nota" && kind !== "sk") || typeof id !== "string") return { error: "Dokumen tidak valid." };
 
@@ -67,9 +67,12 @@ export async function recordReceiptPrint(kind: "nota" | "sk", id: string, batchR
     const sql = kind === "nota" ? "SELECT order_id FROM invoice_status WHERE id = ?" : "SELECT order_id FROM work_sheets WHERE id = ?";
     const orderId = await db.value(sql, id) as number | undefined;
     if (!orderId) return { error: "Dokumen tidak ditemukan." };
-    if (kind === "sk" && batchRevision !== undefined) {
+    if (kind === "nota" && revision !== undefined && await db.value("SELECT updated_at FROM invoice_status WHERE id = ?", id) !== revision) {
+      return { error: "Nota sudah berubah. Muat ulang sebelum mencetak." };
+    }
+    if (kind === "sk" && revision !== undefined) {
       const sheets = await db.values<string>(`SELECT j.id FROM work_sheets j JOIN orders o ON o.id = j.order_id
-        WHERE o.id = ? AND o.updated_at = ?`, orderId, batchRevision);
+        WHERE o.id = ? AND o.updated_at = ?`, orderId, revision);
       if (!sheets.length) return { error: "Pesanan sudah berubah. Muat ulang sebelum mencetak." };
       await db.batch(sheets.map((jobId) => insertHistory({ actorId: user.id, orderId, jobId, type: "print_sk", at: Date.now() })));
       return { error: null };

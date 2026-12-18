@@ -17,7 +17,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if (user.role === "photographer" && !await ownsPhotoJob(await getDatabase(), id, user.id)) {
       return new Response("File tidak ditemukan.", { status: 404 });
     }
-    return await streamJobFile(id, number, new URL(request.url).searchParams.has("preview"));
+    return await streamJobFile(id, number, { preview: new URL(request.url).searchParams.has("preview"), forPrinter: user.role === "cetak" });
   } catch (error) {
     if (error instanceof FileRequestError) return new Response(error.message, { status: error.status });
     console.error("Failed to read upload:", error);

@@ -53,13 +53,23 @@ For a manual Windows configuration, note the current subnet, gateway, and DNS fr
 
 ## Run the shop workflow
 
-- **Designer** opens the order and creates its SKs. Foto enters **Cetak** immediately and can include several files. For other products, the designer uploads the artwork and marks design complete after DP or full payment is recorded.
-- **Kasir** creates the Nota from the SKs, records payment, and scans at pickup after full payment.
+- **Designer** creates SKs. **Desain Jadi** accepts files immediately and waits at **Menunggu nota** until Kasir saves the nota, even when it is still unpaid. A revision that voids the nota returns unstarted Desain Jadi items to Kasir. Foto and Konter still go directly to Cetak. Items needing design work still require payment approval and design completion.
+- **Kasir** creates the nota, records payment, and scans at pickup after full payment. Use **Tambah diskon** to apply a percentage or a rupiah amount to the whole nota. Adjust **Harga akhir** to round the total. The nota stores the actual rupiah discount after rounding. **Edit nota** can change or remove it later.
 - **Cetak** downloads production files and enters the operator's name to print an SK. Opening the print dialog moves the SK to **Sedang diproses**. Tap the bell in **Ruang cetak** to enable sound for new SKs.
 - **Pick-Up** opens directly on **Scan SK**. Scan the SK when production finishes to mark it **Sudah bisa diambil**. Kasir records collection when the customer arrives.
 - **Admin** manages accounts and the product catalog. Open a detail page through **Pesanan** for **Koreksi pesanan** and **Riwayat pesanan**. For unpaid pickup, open **Scan** and enter a reason in the admin override.
 
 Choose the 80 mm roll size in the printer driver, use 100% scale, and turn off browser headers and footers.
+
+### Print nota in one click on Windows
+
+**Simpan nota** saves without printing. **Cetak nota** saves the current form and prints the saved receipt. To reprint, click **Cetak nota** again. Check the payment fields first, since changes will be saved.
+
+1. On the cashier PC, set the physical receipt printer as the Windows default and set its default paper to 80 mm.
+2. Install Google Chrome and copy `scripts\kasir.cmd` to the cashier PC's desktop. Double-click it to open `https://mulindah.vercel.app`. For a local or LAN installation, create a shortcut with the shop address as the first argument, for example `"C:\Mulindah\kasir.cmd" "http://localhost:3000"`.
+3. Open Mulindah with the launcher each time and sign in. Check the first receipt. Chrome's [kiosk printing switch](https://chromium.googlesource.com/chromium/src/+/lkgr/chrome/common/chrome_switches.h) automatically confirms printing, so a preview may flash briefly. Use this separate Chrome profile only for the trusted shop site. All printing in that profile is automatic, including SKs.
+
+Opening the site in a regular browser still requires confirmation in the [browser print dialog](https://developer.mozilla.org/en-US/docs/Web/API/Window/print).
 
 On a tablet, open the HTTPS site, tap **Scan dengan kamera**, and allow camera access. Hold one SK QR code inside the frame. Pick-Up can scan the next SK immediately. Tap **Tutup kamera** to stop. Kasir and Admin reopen the camera for each collection. For a USB scanner, use keyboard mode and send Enter after the SKid. You can also type the SKid and press Enter.
 

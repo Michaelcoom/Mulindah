@@ -7,7 +7,7 @@ import { saveOrder, type OrderFormState } from "@/app/pesanan/actions";
 import { FileUploadProgress } from "@/components/upload-progress";
 import { blankPrintSizes, CatalogFields, SablonSizes, SizeFields } from "@/components/catalog-fields";
 import { SearchPicker } from "@/components/search-picker";
-import { catalogProduct, goesToPrint, isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS, type CatalogValues, type PrintSize, type SashSlot } from "@/lib/catalog";
+import { catalogProduct, skipsDesign, isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS, type CatalogValues, type PrintSize, type SashSlot } from "@/lib/catalog";
 import { selectUploadFiles, uploadJobs, validateUploadFiles, type SelectedFile, type UploadProgress } from "@/lib/job-upload";
 import type { ProductType } from "@/lib/orders";
 import { SashFields, type SashImages } from "./sash-fields";
@@ -111,7 +111,7 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
           const options = product?.options ?? [];
           const config = catalogProduct(product?.catalogKey ?? null);
           const photo = product?.catalogKey === PHOTO_KEY;
-          const direct = product?.requiresDesign === 0 || goesToPrint(item.specifications.values);
+          const direct = product?.requiresDesign === 0 || skipsDesign(item.specifications.values);
           return (
             <fieldset key={item.key} aria-label={`Item ${index + 1}`} className="min-w-0 px-4 py-4 sm:px-6">
               <div className="mb-3 flex items-center justify-between gap-3">
@@ -136,7 +136,7 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
                 )}
                 <CatalogFields fields={config?.fields ?? []} values={item.specifications.values} onChange={(values) =>
                   updateItem(item.key, { specifications: { ...item.specifications, values },
-                    photos: product?.requiresDesign === 0 || goesToPrint(values) ? item.photos : [],
+                    photos: product?.requiresDesign === 0 || skipsDesign(values) ? item.photos : [],
                   })} />
               </div>
               <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -155,6 +155,9 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
                 <textarea className="field-control" rows={2} maxLength={1000} value={item.notes}
                   onChange={(event) => updateItem(item.key, { notes: event.target.value })} />
               </label>
+              {item.specifications.values["status-desain"] === "Desain Jadi" && (
+                <p className="mt-3 text-sm text-muted">SK masuk antrean cetak setelah kasir membuat nota.</p>
+              )}
               {direct && (
                 <PhotoPicker key={product?.id} id={`photos-${item.key}`} photo={photo} hasSelection={item.photos.length > 0}
                   onChange={(photos) => updateItem(item.key, { photos })} />

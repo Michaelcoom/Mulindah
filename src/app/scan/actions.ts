@@ -42,6 +42,7 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
     if (!job) return rejection("SK sudah selesai dicetak.", id);
 
     const context = { id, customerName: job.customerName, orderId: job.orderId };
+    if (forPrint && active.some((item) => item.status === "kasir")) return rejection("Kasir belum membuat nota untuk SK ini.", id);
     if (forPrint && active.some((item) => item.status === "desain")) return rejection("SK masih dalam tahap desain.", id);
     if (!forPrint && active.some((item) => item.status !== "selesai")) {
       return rejection(byInvoice ? "Belum semua SK siap diambil. Pindai SK jika hanya mengambil sebagian." : "SK belum selesai dicetak.", id);

@@ -91,25 +91,30 @@ export async function saveJobRevision(orderId: number, jobId: string, _state: Or
   redirect(`/pesanan/${orderId}`);
 }
 
-export async function saveInvoice(orderId: number, _state: OrderFormState, form: FormData): Promise<OrderFormState> {
+type InvoiceState = OrderFormState & { print?: { id: string; revision: number } };
+
+export async function saveInvoice(orderId: number, _state: OrderFormState, form: FormData): Promise<InvoiceState> {
   const user = await requireRole("kasir", "admin");
   if (!Number.isSafeInteger(orderId) || orderId < 1) notFound();
+  let saved;
   try {
-    await createInvoice(user, orderId, form);
+    saved = await createInvoice(user, orderId, form);
   } catch (error) {
     if (error instanceof OrderInputError) return { error: error.message };
     throw error;
   }
   refreshOrders(orderId);
   revalidatePath("/rekap");
+  if (form.get("intent") === "print") return { error: null, print: saved };
   redirect(`/pesanan/${orderId}`);
 }
 
-export async function saveInvoicePrices(orderId: number, _state: OrderFormState, form: FormData): Promise<OrderFormState> {
+export async function saveInvoicePrices(orderId: number, _state: OrderFormState, form: FormData): Promise<InvoiceState> {
   const user = await requireRole("kasir", "admin");
   if (!Number.isSafeInteger(orderId) || orderId < 1) notFound();
+  let saved;
   try {
-    await correctInvoicePrices(user.id, orderId, form);
+    saved = await correctInvoicePrices(user.id, orderId, form);
   } catch (error) {
     if (error instanceof OrderInputError) return { error: error.message };
     throw error;
@@ -119,20 +124,22 @@ export async function saveInvoicePrices(orderId: number, _state: OrderFormState,
   revalidatePath("/admin/riwayat");
   revalidatePath(`/admin/pesanan/${orderId}`);
   revalidatePath("/nota/[id]/cetak", "page");
-  return { error: null };
+  return { error: null, print: form.get("intent") === "print" ? saved : undefined };
 }
 
-export async function savePayment(orderId: number, _state: OrderFormState, form: FormData): Promise<OrderFormState> {
+export async function savePayment(orderId: number, _state: OrderFormState, form: FormData): Promise<InvoiceState> {
   const user = await requireRole("kasir", "admin");
   if (!Number.isSafeInteger(orderId) || orderId < 1) notFound();
+  let saved;
   try {
-    await updatePayment(user, orderId, form);
+    saved = await updatePayment(user, orderId, form);
   } catch (error) {
     if (error instanceof OrderInputError) return { error: error.message };
     throw error;
   }
   refreshOrders(orderId);
   revalidatePath("/rekap");
+  if (form.get("intent") === "print") return { error: null, print: saved };
   if (user.role === "kasir") redirect("/dashboard/kasir");
   return { error: null };
 }

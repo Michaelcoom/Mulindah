@@ -50,7 +50,9 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
               <label className="grid gap-1.5 text-sm font-semibold">
                 Status produksi
                 <select name={`${job.id}:status`} aria-label="Status produksi" className="field-control" defaultValue={job.productionStatus}>
-                  {Object.entries(PRODUCTION_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  {Object.entries(PRODUCTION_STATUS).map(([value, label]) => (
+                    value !== "kasir" || job.productionStatus === "kasir" ? <option key={value} value={value}>{label}</option> : null
+                  ))}
                 </select>
               </label>
               <TextField name={`${job.id}:designer`} label="Designer" value={job.designerUsername} max={48} />
@@ -63,6 +65,7 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
           <section aria-labelledby="correction-invoice" className="panel grid gap-3 p-4 sm:p-5">
             <h2 id="correction-invoice" className="text-lg font-bold">Nota {invoice.id}</h2>
             <p className="text-sm text-muted">Total tersimpan {formatRupiah(invoice.total)}. Total dan status pembayaran dihitung saat disimpan.</p>
+            {invoice.discount > 0 && <p className="text-sm">Diskon tetap {formatRupiah(invoice.discount)}. Ubah diskon melalui Edit nota.</p>}
             <label className="flex items-center gap-2 text-sm font-semibold">
               <input type="checkbox" name="bonSpesial" defaultChecked={invoice.paymentStatus === "bon_spesial"} />
               Bon Spesial untuk sisa nota

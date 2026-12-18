@@ -151,10 +151,13 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                   <h2 id="invoice-heading" className="text-xl font-bold">{invoice ? "Nota" : "Buat nota"}</h2>
                   {invoice && <p className="mt-1 text-sm font-semibold text-muted">{invoice.id}</p>}
                 </div>
-                {invoice && <Link href={`/nota/${invoice.id}/cetak`} className="action-secondary">Pratinjau nota</Link>}
               </div>
               {invoice && (
                 <dl className="mb-5 grid gap-2.5 border-b border-line pb-4 text-sm">
+                  {invoice.discount > 0 && <>
+                    <div className="flex justify-between gap-2"><dt className="text-muted">Subtotal</dt><dd>{formatRupiah(invoice.total + invoice.discount)}</dd></div>
+                    <div className="flex justify-between gap-2"><dt className="text-muted">Diskon</dt><dd>−{formatRupiah(invoice.discount)}</dd></div>
+                  </>}
                   <div className="flex justify-between gap-2"><dt className="text-muted">Total nota</dt><dd className="font-semibold">{formatRupiah(invoice.total)}</dd></div>
                   <div className="flex justify-between gap-2"><dt className="text-muted">{invoice.paymentStatus === "dp" ? "Uang muka (DP)" : "Dibayar"}</dt><dd className="font-semibold">{formatRupiah(invoice.paid)}</dd></div>
                   {invoice.paymentStatus === "bon_spesial" && <div className="flex justify-between gap-2"><dt className="text-muted">Bon Spesial</dt><dd className="font-semibold">{formatRupiah(invoice.total - invoice.paid)}</dd></div>}
@@ -163,7 +166,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                   <div className="flex justify-between gap-2"><dt className="text-muted">Jenis pembayaran</dt><dd className="font-semibold">{invoice.paymentMethod ? PAYMENT_METHOD[invoice.paymentMethod] : "—"}</dd></div>
                 </dl>
               )}
-              {jobs.length ? <InvoiceForm key={invoice?.updatedAt ?? order.updatedAt} orderId={order.id} orderRevision={order.updatedAt}
+              {jobs.length ? <InvoiceForm key={order.id} orderId={order.id} orderRevision={order.updatedAt}
                   jobs={invoiceJobs} invoice={invoice} previous={previous} />
                 : <p className="text-muted">Tambahkan surat kerja untuk membuat nota.</p>}
             </section>

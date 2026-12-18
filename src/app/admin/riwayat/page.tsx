@@ -20,7 +20,7 @@ const detailLabels: Record<string, string> = {
   customerName: "Pelanggan", phoneNumber: "No. HP", product: "Jenis", option: "Subjenis", width: "Lebar",
   height: "Tinggi", unit: "Satuan", quantity: "Jumlah", designer: "Designer", operator: "Dicetak oleh",
   printedAt: "Waktu cetak", price: "Harga satuan", total: "Total nota", paid: "Dibayar", method: "Jenis pembayaran",
-  notes: "Catatan", specifications: "Spesifikasi",
+  notes: "Catatan", specifications: "Spesifikasi", discount: "Diskon",
 };
 
 type Row = {
@@ -51,7 +51,7 @@ function detailValue(field: string, value: string | number | null) {
   if (value === null || value === undefined) return "—";
   if (typeof value === "number") {
     if (field === "printedAt") return formatDate(value);
-    if (field === "price" || field === "total" || field === "paid") return formatRupiah(value);
+    if (field === "price" || field === "total" || field === "paid" || field === "discount") return formatRupiah(value);
   }
   if (field === "method" && typeof value === "string" && Object.hasOwn(PAYMENT_METHOD, value)) {
     return PAYMENT_METHOD[value as keyof typeof PAYMENT_METHOD];

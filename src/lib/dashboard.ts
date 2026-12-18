@@ -146,6 +146,7 @@ export async function readQueueArrivals(role: "designer" | "kasir" | "cetak", us
         AND (h.from_value IS NULL OR h.from_value = 'belum_bayar') AND h.to_value IN ('dp', 'dibayar', 'bon_spesial', 'hutang')
         AND ${PAID_OR_APPROVED} AND EXISTS (
           SELECT 1 FROM jobs j WHERE j.order_id = h.order_id AND j.designer_username = ? COLLATE NOCASE
+            AND j.production_status = 'desain'
         )`,
     cetak: `SELECT DISTINCT j.id FROM history h JOIN jobs item ON item.id = h.job_id AND item.order_id = h.order_id
       JOIN work_sheets j ON j.id = COALESCE(item.sheet_id, item.id)

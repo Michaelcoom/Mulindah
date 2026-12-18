@@ -20,7 +20,7 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
 
   return (
     <Receipt kind="nota" id={invoice.id} orderId={orderId}>
-      <dl className="receipt-section">
+      <dl className="receipt-section" data-invoice-revision={invoice.updatedAt}>
         <ReceiptRow label="Pesanan">{formatOrderNumber(orderId)}</ReceiptRow>
         <ReceiptRow label="Pelanggan">{result.order.customerName}</ReceiptRow>
         {result.order.phoneNumber && <ReceiptRow label="No. HP">{result.order.phoneNumber}</ReceiptRow>}
@@ -43,6 +43,10 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
         })}
       </ul>
       <dl className="receipt-section">
+        {invoice.discount > 0 && <>
+          <ReceiptRow label="Subtotal">{formatRupiah(invoice.total + invoice.discount)}</ReceiptRow>
+          <ReceiptRow label="Diskon">−{formatRupiah(invoice.discount)}</ReceiptRow>
+        </>}
         <ReceiptRow label="Total"><strong>{formatRupiah(invoice.total)}</strong></ReceiptRow>
         <ReceiptRow label={invoice.paymentStatus === "dp" ? "Uang muka (DP)" : "Dibayar"}>{formatRupiah(invoice.paid)}</ReceiptRow>
         {invoice.paymentStatus === "bon_spesial" && <ReceiptRow label="Bon Spesial">{formatRupiah(invoice.total - invoice.paid)}</ReceiptRow>}

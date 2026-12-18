@@ -138,8 +138,13 @@ export function choiceOptions(field: Choice, values: CatalogValues): readonly st
   return options;
 }
 
-export function goesToPrint(values: CatalogValues) {
+export function skipsDesign(values: CatalogValues) {
   return values["status-desain"] === "Desain Jadi" || values["status-desain"] === "Konter";
+}
+
+export function initialProductionStatus(direct: boolean, specifications: JobSpecifications) {
+  if (specifications.values?.["status-desain"] === "Desain Jadi") return "kasir";
+  return direct ? "cetak" : "desain";
 }
 
 export function isSashSlot(value: unknown): value is SashSlot {
