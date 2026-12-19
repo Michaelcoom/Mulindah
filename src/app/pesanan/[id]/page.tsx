@@ -18,6 +18,7 @@ import { canReviseJob } from "@/lib/order-corrections";
 import { deletionVersion } from "@/lib/order-deletion";
 import { variantField } from "@/lib/stock-values";
 import { DeleteOrderButton } from "./delete-order-button";
+import { PhotoReady } from "./photo-ready";
 
 export const metadata: Metadata = { title: "Detail pesanan" };
 
@@ -89,6 +90,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
             {jobs.length ? (
               <ul className="divide-y divide-line">
                 {jobs.map((job, index) => {
+                  const sheet = groups.get(job.sheetId)!;
                   const price = billing?.prices.get(job.id);
                   const activeFiles = files?.get(job.id) ?? [];
                   const jobFiles = activeFiles.filter((file) => file.sashSlot === null);
@@ -131,7 +133,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                           {sashFiles.map((file) => <li key={file.id}><JobFileLink file={file} /></li>)}
                         </ul>
                       )}
-                      {canManageNota && (
+                      {(canManageNota || user.role === "photographer") && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           {price !== undefined && <p className="text-sm text-muted">{formatRupiah(price)} per unit · <strong className="text-ink">{formatRupiah(price * job.quantity)}</strong></p>}
                           {job.sheetId === job.id && <Link className="text-sm font-semibold text-accent hover:underline" href={`/sk/${job.sheetId}/cetak`}>Pratinjau SK</Link>}
@@ -142,6 +144,9 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                           restriction={uploadRestriction({
                             requiresDesign: job.requiresDesign, status: job.productionStatus, paymentStatus: order.paymentStatus,
                           })} />
+                      )}
+                      {user.role === "photographer" && sheet.at(-1) === job && sheet.some((item) => item.productionStatus === "foto") && (
+                        <PhotoReady sheetId={job.sheetId} revision={Math.max(...sheet.map((item) => item.updatedAt))} count={sheet.length} />
                       )}
                     </li>
                   );

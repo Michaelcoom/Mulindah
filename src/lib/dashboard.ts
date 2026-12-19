@@ -58,7 +58,8 @@ const METRICS = {
   },
   finished: {
     label: "Selesai dicetak", unit: "SK",
-    sql: "SELECT COUNT(*) FROM work_sheets WHERE production_status = 'selesai'",
+    sql: `SELECT COUNT(*) FROM work_sheets j JOIN product_types p ON p.id = j.product_type_id
+      WHERE j.production_status = 'selesai' AND p.catalog_key IS NOT 'foto'`,
   },
   readyPickup: {
     label: "Siap diambil", unit: "SK",
@@ -85,7 +86,7 @@ const DASHBOARDS = {
   },
   photographer: {
     title: "Ruang foto", queue: "Surat kerja foto", empty: "Belum ada surat kerja foto.",
-    metrics: [], filter: "p.catalog_key = 'foto'", sort: "j.created_at DESC",
+    metrics: [], filter: "p.catalog_key = 'foto'", sort: "(j.production_status = 'foto') DESC, j.created_at DESC",
   },
   kasir: {
     title: "Meja kasir", queue: "Pembuatan nota dan pengambilan", empty: "Belum ada SK untuk diproses di kasir.",
@@ -155,7 +156,8 @@ export async function readQueueArrivals(role: "designer" | "kasir" | "cetak", us
   const queueSize = role === "cetak" ? `, (${PRINT_QUEUE_SIZE}) AS queueSize` : "";
   const trackCompletion = role === "cetak" || role === "kasir";
   const completed = trackCompletion ? `, EXISTS (
-    SELECT 1 FROM history WHERE id > ? AND event_type = 'production_status' AND from_value = 'cetak' AND to_value = 'selesai'
+    SELECT 1 FROM history WHERE id > ? AND event_type = 'production_status'
+      AND from_value IN (${role === "kasir" ? "'cetak', 'foto'" : "'cetak'"}) AND to_value = 'selesai'
   ) AS completed` : "";
   return (await getDatabase()).get(`SELECT (${HISTORY_CURSOR}) AS cursor, COUNT(*) AS count,
     ${role === "cetak" ? "NULL" : "MAX(id)"} AS orderId${queueSize}${completed} FROM (${matches[role]})`,

@@ -3,7 +3,7 @@
 import { useId } from "react";
 import type { CatalogValues, PhotoPrint } from "@/lib/catalog";
 import { formatRupiah } from "@/lib/order-values";
-import { CANVAS_PRICES, EDIT_PRICES, INCLUDED_PRINTS, PAS_PRICES, PRINT_PRICES, quotePhoto, R_PRICES, SESSION_PRICES, SMALL_SIZES } from "@/lib/photo";
+import { EDIT_PRICES, INCLUDED_PRINTS, PAS_PRICES, PRINT_PRICES, quotePhoto, SESSION_PRICES, type PhotoSize } from "@/lib/photo";
 
 type Choice = { label: string; price?: number; hint?: string };
 
@@ -47,8 +47,8 @@ function SizeSelect({ choices, value, select }: { choices: Choice[]; value: stri
   );
 }
 
-export function PhotoFields({ values, photoPrints = [], quantity, onChange }: {
-  values: CatalogValues; photoPrints?: PhotoPrint[]; quantity: string;
+export function PhotoFields({ sizes, values, photoPrints = [], quantity, onChange }: {
+  sizes: PhotoSize[]; values: CatalogValues; photoPrints?: PhotoPrint[]; quantity: string;
   onChange: (values: CatalogValues, prints: PhotoPrint[] | undefined, quantity: string) => void;
 }) {
   const { category, service, size, speed } = values;
@@ -56,11 +56,12 @@ export function PhotoFields({ values, photoPrints = [], quantity, onChange }: {
   const printing = category === "Cetak Foto";
   const pas = session && service === "Pas Foto";
   const smallPrint = printing && service === "Pas Foto";
-  const quote = quotePhoto(values, photoPrints);
+  const quote = quotePhoto(sizes, values, photoPrints);
   const total = quote && /^\d+$/.test(quantity) ? quote.unitPrice * Number(quantity) : null;
   const breakdown = quote?.session;
   const rate = speed === "Express" || speed === "Reguler" ? PRINT_PRICES[speed] : null;
-  const smallSizes = SMALL_SIZES.map((label) => ({ label }));
+  const choices = sizes.filter((entry) => entry.service === service)
+    .map(({ name, unitPrice }) => ({ label: name, price: unitPrice ?? undefined }));
   function selectService(next: string) {
     const prints = session && next === "Pas Foto" ? [{ size: "", count: String(INCLUDED_PRINTS) }] : undefined;
     onChange({ category, service: next, ...(next === "Foto Gaya" ? { people: "1" } : {}) }, prints, "1");
@@ -83,11 +84,14 @@ export function PhotoFields({ values, photoPrints = [], quantity, onChange }: {
         value={service} select={selectService} />}
       {(pas || smallPrint) && <Choices title={pas ? "Harga sesi" : "Harga per lembar"} choices={priced(pas ? PAS_PRICES : PRINT_PRICES)}
         value={speed} select={(next) => onChange({ ...values, speed: next }, pas ? photoPrints : undefined, quantity)} />}
+      {(pas || printing) && service && !choices.length && <p role="alert" className="form-error">
+        Belum ada ukuran aktif untuk layanan ini. Hubungi Admin.
+      </p>}
       {pas && <div className="grid gap-2">
         {photoPrints.map((row, index) => (
           <div key={index} className="flex items-end gap-2">
             <div className="min-w-0 flex-1">
-              <SizeSelect choices={smallSizes.filter(({ label }) => label === row.size || !photoPrints.some((item) => item.size === label))}
+              <SizeSelect choices={choices.filter(({ label }) => label === row.size || !photoPrints.some((item) => item.size === label))}
                 value={row.size} select={(size) => changeRow(index, { size })} />
             </div>
             <label className="grid w-24 gap-1.5 font-semibold sm:w-28">Jumlah cetak
@@ -102,12 +106,12 @@ export function PhotoFields({ values, photoPrints = [], quantity, onChange }: {
         ))}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-muted">Termasuk {INCLUDED_PRINTS} cetakan gratis per sesi.{rate && ` Tambahan ${formatRupiah(rate)}/lembar.`}</p>
-          {photoPrints.length < SMALL_SIZES.length && <button type="button" className="action-secondary"
+          {photoPrints.length < choices.length && <button type="button" className="action-secondary"
             onClick={() => onChange(values, [...photoPrints, { size: "", count: "1" }], "1")}>Tambah ukuran</button>}
         </div>
       </div>}
       {service && !pas && <div className="grid gap-3 sm:grid-cols-2">
-        {printing && <SizeSelect choices={smallPrint ? smallSizes : priced(service === "Canvas" ? CANVAS_PRICES : R_PRICES)}
+        {printing && <SizeSelect choices={choices}
           value={size} select={(next) => onChange({ ...values, size: next }, undefined, quantity)} />}
         {service === "Foto Gaya" && <label className="grid gap-1.5 font-semibold">Jumlah orang
           <input className="field-control" type="number" inputMode="numeric" min="1" max="5" required value={String(values.people)}
@@ -118,7 +122,7 @@ export function PhotoFields({ values, photoPrints = [], quantity, onChange }: {
             onChange={(event) => onChange(values, undefined, event.target.value)} />
         </label>
       </div>}
-      {quote && total !== null && Number.isSafeInteger(total) && total > 0 &&
+      {quote && total !== null && Number.isSafeInteger(total) && Number(quantity) > 0 &&
         <div aria-live="polite" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2 tabular-nums">
           <span>{breakdown ? `${breakdown.copies} lembar · ${formatRupiah(breakdown.base)}${breakdown.extra ? ` + ${breakdown.extra} × ${formatRupiah(breakdown.rate)}` : ""}`
             : `${quantity} × ${formatRupiah(quote.unitPrice)}`}</span>

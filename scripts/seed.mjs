@@ -36,14 +36,14 @@ async function seedAdmin(db) {
 }
 
 async function seedDemo(db) {
-  const roles = ["designer", "kasir", "cetak", "pickup"];
-  const username = (role) => `demo-${role}`;
+  const roles = ["designer", "photographer", "kasir", "cetak", "pickup"];
+  const username = (role) => role === "photographer" ? "demo-foto" : `demo-${role}`;
   const password = randomBytes(12).toString("base64url");
   const hashes = await Promise.all(roles.map(() => hashPassword(password)));
   const now = Date.now();
 
   const orders = [
-    { name: "Rina (Contoh)", type: "Foto", width: 10, height: 15, qty: 12, status: "cetak" },
+    { name: "Rina (Contoh)", type: "Foto", width: 10, height: 15, qty: 12, status: "foto" },
     { name: "Dian (Contoh)", type: "Baliho", option: "X-banner", width: 60, height: 160, qty: 1, status: "desain" },
     { name: "Bima (Contoh)", type: "Stiker", width: 6, height: 6, qty: 25, status: "desain", invoice: ["dp", 2500, 25000] },
     { name: "Ayu (Contoh)", type: "Albatros", width: 30, height: 40, qty: 2, status: "selesai", invoice: ["dibayar", 20000, 40000] },
@@ -57,10 +57,11 @@ async function seedDemo(db) {
         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(username) DO NOTHING`, username(role), hashes[index], base, override, now, now);
       if (result.changes) created.push(username(role));
     }
-    const findUser = "SELECT id FROM users WHERE username = ? AND role = ?";
+    const findUser = "SELECT id FROM users WHERE username = ? AND COALESCE(role_override, role) = ?";
     const designer = await tx.value(findUser, username("designer"), "designer");
+    const photographer = await tx.value(findUser, username("photographer"), "photographer");
     const cashier = await tx.value(findUser, username("kasir"), "kasir");
-    if (!designer || !cashier) throw new Error("Nama pengguna demo sudah dipakai untuk peran lain.");
+    if (!designer || !photographer || !cashier) throw new Error("Nama pengguna demo sudah dipakai untuk peran lain.");
 
     for (const [index, order] of orders.entries()) {
       const number = String(index + 1).padStart(3, "0");
@@ -72,12 +73,12 @@ async function seedDemo(db) {
       const option = order.option ? await tx.value("SELECT id FROM product_options WHERE product_type_id = ? AND name = ?", type, order.option) : undefined;
       const date = now - index * 3600000;
       const { lastInsertRowid } = await tx.run(`INSERT INTO orders (id, customer_name, phone_number, created_by, created_at, updated_at)
-        VALUES ((SELECT id FROM next_order_id), ?, ?, ?, ?, ?)`, order.name, `080000000${number}`, designer, date, date);
+        VALUES ((SELECT id FROM next_order_id), ?, ?, ?, ?, ?)`, order.name, `080000000${number}`, order.status === "foto" ? photographer : designer, date, date);
       const orderId = Number(lastInsertRowid);
       await tx.run(`INSERT INTO jobs (id, order_id, product_type_id, product_option_id, width, height,
         quantity, production_status, designer_username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         jobId, orderId, type, option ?? null, order.width, order.height, order.qty, order.status,
-        username("designer"), date, date);
+        username(order.status === "foto" ? "photographer" : "designer"), date, date);
 
       if (order.invoice) {
         const [status, price, paid] = order.invoice;

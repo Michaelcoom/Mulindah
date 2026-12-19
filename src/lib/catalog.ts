@@ -144,7 +144,8 @@ export function skipsDesign(values: CatalogValues) {
   return values["status-desain"] === "Desain Jadi" || values["status-desain"] === "Konter";
 }
 
-export function initialProductionStatus(direct: boolean, specifications: JobSpecifications) {
+export function initialProductionStatus(catalogKey: string | null, direct: boolean, specifications: JobSpecifications) {
+  if (catalogKey === PHOTO_KEY) return "foto";
   if (specifications.values?.["status-desain"] === "Desain Jadi") return "kasir";
   return direct ? "cetak" : "desain";
 }

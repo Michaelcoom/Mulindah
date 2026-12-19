@@ -24,6 +24,7 @@ export function paymentMethods(current?: PaymentMethod | null) {
 export const PRODUCTION_STATUS = {
   desain: "Desain",
   kasir: "Menunggu nota",
+  foto: "Diproses Foto",
   cetak: "Cetak",
   selesai: "Selesai",
   diambil: "Diambil",

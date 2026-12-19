@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { insertHistory, recordHistory } from "@/lib/history";
-import { PRINT_QUEUE_FILTER, readPrintBatch } from "@/lib/production";
+import { ownsPhotoJob, PRINT_QUEUE_FILTER, readPrintBatch } from "@/lib/production";
 
 type PrintState = { error: string | null };
 
@@ -59,11 +59,14 @@ export async function openOperatorPrint(jobId: string, printId: number): Promise
 }
 
 export async function recordReceiptPrint(kind: "nota" | "sk", id: string, revision?: number) {
-  const user = await requireRole("admin", "kasir");
+  const user = await requireRole("admin", "kasir", "photographer");
   if ((kind !== "nota" && kind !== "sk") || typeof id !== "string") return { error: "Dokumen tidak valid." };
 
   const db = await getDatabase();
   return db.transaction(async (db) => {
+    if (user.role === "photographer" && (kind !== "sk" || revision !== undefined || !await ownsPhotoJob(db, id, user.id))) {
+      return { error: "Dokumen tidak ditemukan." };
+    }
     const sql = kind === "nota" ? "SELECT order_id FROM invoice_status WHERE id = ?" : "SELECT order_id FROM work_sheets WHERE id = ?";
     const orderId = await db.value(sql, id) as number | undefined;
     if (!orderId) return { error: "Dokumen tidak ditemukan." };

@@ -9,7 +9,7 @@ import { blankPrintSizes, CatalogFields, SablonSizes, SizeFields } from "@/compo
 import { SearchPicker } from "@/components/search-picker";
 import { PhotoFields } from "@/components/photo-fields";
 import { formatRupiah } from "@/lib/order-values";
-import { quotePhoto } from "@/lib/photo";
+import { quotePhoto, type PhotoSize } from "@/lib/photo";
 import { catalogProduct, skipsDesign, isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS, type CatalogValues, type PhotoPrint, type PrintSize, type SashSlot } from "@/lib/catalog";
 import { selectUploadFiles, uploadJobs, validateUploadFiles, type SelectedFile, type UploadProgress } from "@/lib/job-upload";
 import type { ProductType } from "@/lib/orders";
@@ -26,10 +26,10 @@ function blankItem(key: number) {
 
 type Item = ReturnType<typeof blankItem>;
 
-function photoOrderTotal(items: Item[]) {
+function photoOrderTotal(items: Item[], sizes: PhotoSize[]) {
   let total = 0;
   for (const { specifications, quantity } of items) {
-    const quote = quotePhoto(specifications.values, specifications.photoPrints);
+    const quote = quotePhoto(sizes, specifications.values, specifications.photoPrints);
     if (!quote || !/^\d+$/.test(quantity) || Number(quantity) < 1) return null;
     total += quote.unitPrice * Number(quantity);
   }
@@ -43,7 +43,7 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
   const defaultProductId = products.length === 1 ? String(products[0].id) : "";
   const photoOrder = products.length === 1 && products[0].catalogKey === PHOTO_KEY;
   const [items, setItems] = useState(() => [{ ...blankItem(1), productTypeId: defaultProductId }]);
-  const photoTotal = photoOrder ? photoOrderTotal(items) : null;
+  const photoTotal = photoOrder ? photoOrderTotal(items, products[0].photoSizes ?? []) : null;
   const [savedId, setSavedId] = useState<number | null>(null);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   const saved = useRef<{ id: number; jobIds: string[] } | null>(null);
@@ -122,6 +122,7 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
       <fieldset disabled={pending || savedId !== null} className="panel min-w-0 divide-y divide-line">
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
           <h2 className="text-lg font-bold">Item surat kerja</h2>
+          {photoOrder && <p className="text-sm text-muted">Anda mencetak pesanan ini di ruang foto.</p>}
           {!photoOrder && <button type="button" className="action-secondary" onClick={addItem}>Tambah item</button>}
         </div>
         {items.map((item, index) => {
@@ -140,7 +141,7 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
                 )}
               </div>
               {photo ? (
-                <PhotoFields values={item.specifications.values} photoPrints={item.specifications.photoPrints} quantity={item.quantity}
+                <PhotoFields sizes={product.photoSizes ?? []} values={item.specifications.values} photoPrints={item.specifications.photoPrints} quantity={item.quantity}
                   onChange={(values, photoPrints, quantity) => updateItem(item.key, {
                     specifications: { ...item.specifications, values, photoPrints }, quantity,
                   })} />

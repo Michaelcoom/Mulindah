@@ -7,13 +7,21 @@ export const EDIT_PRICES = {
 export const SESSION_PRICES = { "Foto Gaya": 50000, "Foto Group": 100000 };
 export const PAS_PRICES = { Express: 45000, Reguler: 30000 };
 export const PRINT_PRICES = { Express: 4000, Reguler: 3000 };
-export const SMALL_SIZES = ["2x2", "2x3", "3x4", "5x5", "4x6", "6x9 (2R)"];
-export const R_PRICES = {
-  "3R": 3500, "4R": 4000, "10R": 17000, "10RS": 20000, "12R": 70000,
-  "16R": 125000, "16RS": 150000, "20R": 175000, "24R": 250000, "24RS": 300000,
-};
-export const CANVAS_PRICES = { "16R": 250000, "20R": 300000, "24R": 500000 };
 export const INCLUDED_PRINTS = 2;
+export const SIZE_SERVICES = ["Ukuran R", "Canvas", "Pas Foto"] as const;
+export type SizeService = (typeof SIZE_SERVICES)[number];
+export type PhotoSize = { id: number; service: SizeService; name: string; unitPrice: number | null; active: 0 | 1 };
+
+// An existing line can keep a retired size through an unrelated revision.
+export function selectableSizes(sizes: PhotoSize[], previous?: JobSpecifications) {
+  return sizes.filter(({ active, service, name }) => {
+    if (active) return true;
+    const values = previous?.values;
+    if (values?.service !== service) return false;
+    if (values.category === "Cetak Foto") return values.size === name;
+    return previous?.photoPrints?.some((row) => row.size === name);
+  });
+}
 
 function pricedChoice<T extends Record<string, number>>(prices: T, choice: unknown): choice is keyof T & string {
   return typeof choice === "string" && Object.hasOwn(prices, choice);
@@ -26,7 +34,7 @@ type PhotoQuote = {
 };
 
 // Only the selected branch is saved. Prices and receipt details are always derived from the choices.
-export function quotePhoto(input: Record<string, unknown>, prints?: unknown): PhotoQuote | null {
+export function quotePhoto(sizes: PhotoSize[], input: Record<string, unknown>, prints?: unknown): PhotoQuote | null {
   const { category, service, speed, size, people } = input;
   const values: CatalogValues = {};
   const details: NonNullable<JobSpecifications["details"]> = [];
@@ -54,11 +62,12 @@ export function quotePhoto(input: Record<string, unknown>, prints?: unknown): Ph
     }
 
     if (service !== "Pas Foto" || (speed !== "Express" && speed !== "Reguler")) return null;
-    if (!Array.isArray(prints) || !prints.length || prints.length > SMALL_SIZES.length) return null;
+    const smallSizes = sizes.filter((entry) => entry.service === "Pas Foto").map((entry) => entry.name);
+    if (!Array.isArray(prints) || !prints.length || prints.length > smallSizes.length) return null;
     const rows: PhotoPrint[] = [];
     let total = 0;
     for (const row of prints) {
-      if (!row || !SMALL_SIZES.includes(row.size) || rows.some((item) => item.size === row.size) ||
+      if (!row || !smallSizes.includes(row.size) || rows.some((item) => item.size === row.size) ||
           typeof row.count !== "string" || !/^\d+$/.test(row.count) || Number(row.count) < 1) return null;
       total += Number(row.count);
       rows.push({ size: row.size, count: String(Number(row.count)) });
@@ -75,20 +84,18 @@ export function quotePhoto(input: Record<string, unknown>, prints?: unknown): Ph
   }
 
   if (category === "Cetak Foto") {
+    const selected = sizes.find((entry) => entry.service === service && entry.name === size);
+    if (!selected) return null;
     values.category = category;
-    if (service === "Pas Foto" && typeof size === "string" && SMALL_SIZES.includes(size) &&
-        (speed === "Express" || speed === "Reguler")) {
-      add("service", "Cetak Foto", service);
+    add("service", "Cetak Foto", selected.service);
+    let unitPrice = selected.unitPrice;
+    if (selected.service === "Pas Foto") {
+      if (speed !== "Express" && speed !== "Reguler") return null;
       add("speed", "Layanan", speed);
-      add("size", "Ukuran", size);
-      return { unitPrice: PRINT_PRICES[speed], specifications };
+      unitPrice = PRINT_PRICES[speed];
     }
-    const prices: Record<string, number> | null = service === "Canvas" ? CANVAS_PRICES : service === "Ukuran R" ? R_PRICES : null;
-    if (prices && typeof service === "string" && pricedChoice(prices, size)) {
-      add("service", "Cetak Foto", service);
-      add("size", "Ukuran", size);
-      return { unitPrice: prices[size], specifications };
-    }
+    add("size", "Ukuran", selected.name);
+    return unitPrice === null ? null : { unitPrice, specifications };
   }
   return null;
 }

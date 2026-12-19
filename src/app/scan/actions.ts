@@ -6,7 +6,7 @@ import { isInvoiceId, isJobId, isSettled, type PaymentStatus, type ProductionSta
 import { getDatabase } from "@/lib/db";
 import { insertHistory } from "@/lib/history";
 import { deletePickupFiles } from "@/lib/production-files";
-import { syncFinishedStock } from "@/lib/stock-completion";
+import { finishSheet } from "@/lib/finish-sheet";
 import { OrderInputError } from "@/lib/orders";
 
 type ScanJob = { id: string; customerName: string; orderId: number };
@@ -22,12 +22,36 @@ function rejection(message: string, id?: string): ScanResult {
 
 const retryDeletion = "Penghapusan file belum selesai. Pindai SK ini lagi untuk mencoba ulang.";
 
+async function markReady(user: SessionUser, id: string, revision?: number): Promise<ScanResult> {
+  try {
+    const result = await finishSheet(user, id, revision);
+    revalidatePath("/stok");
+    revalidatePath("/stok/riwayat");
+    revalidatePath("/dashboard/[role]", "page");
+    revalidatePath("/pesanan");
+    revalidatePath(`/pesanan/${result.orderId}`);
+    revalidatePath("/sk/[id]/cetak", "page");
+    return { status: "success", title: "Sudah bisa diambil", ...result };
+  } catch (error) {
+    if (error instanceof OrderInputError) return rejection(error.message, id);
+    throw error;
+  }
+}
+
+export async function markPhotoReady(id: string, revision: number) {
+  const user = await requireRole("photographer");
+  if (typeof id !== "string" || !isJobId(id) || !Number.isSafeInteger(revision)) return { error: "SK tidak valid." };
+  const result = await markReady(user, id, revision);
+  return { error: result.status === "error" ? result.message : null };
+}
+
 async function applyTransition(user: SessionUser, rawCode: string, overrideReason?: string): Promise<ScanResult> {
   const id = typeof rawCode === "string" ? rawCode.trim().toUpperCase() : "";
   const forPrint = user.role === "pickup";
   const byInvoice = isInvoiceId(id);
   if (forPrint && byInvoice) return rejection("Pindai QR surat kerja untuk menandai satu jenis selesai.", id);
   if (!byInvoice && !isJobId(id)) return rejection(forPrint ? "Masukkan SKid yang diawali SK-." : "Masukkan nomor nota atau SKid.");
+  if (forPrint) return markReady(user, id);
   const db = await getDatabase();
   let jobIds: string[] = [];
   const result = await db.transaction(async (db): Promise<ScanResult | "picked-up"> => {
@@ -39,18 +63,15 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
     if (!rows.length) return rejection(byInvoice ? "Nota tidak ditemukan atau sudah diganti." : "Surat kerja tidak ditemukan.", id);
     jobIds = rows.map((row) => row.id);
     if (rows.every((row) => row.status === "diambil")) return "picked-up";
-    const active = rows.filter((row) => row.status !== "diambil" && (!forPrint || row.status !== "selesai"));
+    const active = rows.filter((row) => row.status !== "diambil");
     const job = active[0];
-    if (!job) return rejection("SK sudah selesai dicetak.", id);
 
     const context = { id, customerName: job.customerName, orderId: job.orderId };
-    if (forPrint && active.some((item) => item.status === "kasir")) return rejection("Kasir belum membuat nota untuk SK ini.", id);
-    if (forPrint && active.some((item) => item.status === "desain")) return rejection("SK masih dalam tahap desain.", id);
-    if (!forPrint && active.some((item) => item.status !== "selesai")) {
+    if (active.some((item) => item.status !== "selesai")) {
       return rejection(byInvoice ? "Belum semua SK siap diambil. Pindai SK jika hanya mengambil sebagian." : "SK belum selesai dicetak.", id);
     }
 
-    const paymentBlocked = !forPrint && !isSettled(job.paymentStatus);
+    const paymentBlocked = !isSettled(job.paymentStatus);
     const mustPay = job.paymentStatus === "hutang";
     if (paymentBlocked && (!overrideReason || mustPay)) {
       const payment = mustPay ? "Nota masih berstatus Hutang." : job.paymentStatus === "dp" ? "Nota masih berstatus DP." :
@@ -58,10 +79,10 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
       return { status: "payment", title: "Pembayaran belum lunas", message: `${payment} Catat pelunasan sebelum pengambilan.`, mustPay, ...context };
     }
 
-    const next = forPrint ? "selesai" : "diambil";
+    const next = "diambil";
     const now = Date.now();
     const ids = JSON.stringify(active.map((item) => item.id));
-    if (!forPrint) await db.run(`UPDATE job_files SET pickup_removed_at = ? WHERE job_id IN (SELECT value FROM json_each(?))
+    await db.run(`UPDATE job_files SET pickup_removed_at = ? WHERE job_id IN (SELECT value FROM json_each(?))
       AND replaced_at IS NULL AND pickup_removed_at IS NULL`, now, ids);
     await db.batch([
       { sql: "UPDATE jobs SET production_status = ?, updated_at = ? WHERE id IN (SELECT value FROM json_each(?))", args: [next, now, ids] },
@@ -71,9 +92,8 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
         from: item.status, to: next, reason: paymentBlocked ? overrideReason : undefined, at: now,
       })),
     ]);
-    if (forPrint) await syncFinishedStock(db, user.id, now, active.map(({ id }) => ({ id, wasFinished: false })));
     return {
-      status: "success", title: forPrint ? "Sudah bisa diambil" : "Pesanan sudah diambil",
+      status: "success", title: "Pesanan sudah diambil",
       message: paymentBlocked ? "Pengambilan dicatat dengan alasan dari admin." : undefined, ...context,
     };
   }).catch((error: unknown) => {
@@ -82,19 +102,15 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
   });
 
   if (result === "picked-up") {
-    const removed = forPrint || await deletePickupFiles(jobIds);
+    const removed = await deletePickupFiles(jobIds);
     return rejection(removed ? "Pesanan sudah diambil." : `Pesanan sudah diambil. ${retryDeletion}`, id);
   }
 
   if (result.status === "success") {
-    if (forPrint) {
-      revalidatePath("/stok");
-      revalidatePath("/stok/riwayat");
-    }
     revalidatePath("/dashboard/[role]", "page");
     revalidatePath(`/pesanan/${result.orderId}`);
     revalidatePath("/sk/[id]/cetak", "page");
-    if (!forPrint && !await deletePickupFiles(jobIds)) {
+    if (!await deletePickupFiles(jobIds)) {
       return { ...result, message: result.message ? `${result.message} ${retryDeletion}` : retryDeletion };
     }
   }

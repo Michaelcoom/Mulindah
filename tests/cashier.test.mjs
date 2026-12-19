@@ -5,6 +5,7 @@ import { db } from "./shop-db.mjs";
 const { createOrder, createInvoice, readInvoice, readOrder } = await import("../src/lib/orders.ts");
 const { correctInvoicePrices, reviseJob } = await import("../src/lib/order-corrections.ts");
 const { readDashboard, readQueueArrivals } = await import("../src/lib/dashboard.ts");
+const { finishSheet } = await import("../src/lib/finish-sheet.ts");
 const { readRupiah, optionalUnitPrice } = await import("../src/lib/form-values.ts");
 
 const designer = { id: 1, username: "designer", role: "designer" };
@@ -67,6 +68,20 @@ test("Desain Jadi waits for a valid nota, releases one grouped sheet and waits a
   await reviseJob(designer, id, jobs[0].id, revision);
   assert.deepEqual((await readOrder(id)).jobs.map((job) => job.productionStatus), ["kasir", "kasir"]);
   assert.equal(await queued("cetak"), 0);
+});
+
+test("Pick-Up can still finish regular Cetak work after nota creation", async () => {
+  const { id, jobs, form } = await orderWithPrices([item, item]);
+  const pickup = { id: 3, username: "pickup", role: "pickup" };
+  await db.run("INSERT INTO users (id, username, password_hash, role, role_override, created_at, updated_at) VALUES (3, 'pickup', '', 'cetak', 'pickup', 1, 1)");
+  const { sheetId } = jobs[0];
+  await assert.rejects(finishSheet(pickup, sheetId), /belum membuat nota/);
+  await createInvoice(kasir, id, form);
+  await assert.rejects(finishSheet({ ...designer, role: "photographer" }, sheetId, jobs[0].updatedAt), /tidak ditemukan/);
+  const result = await finishSheet(pickup, sheetId);
+  assert.equal(result.orderId, id);
+  assert.ok((await readOrder(id)).jobs.every((line) => line.productionStatus === "selesai" && line.printedBy === null));
+  await assert.rejects(finishSheet(pickup, sheetId), /sudah selesai/);
 });
 
 test("Discount changes preserve unit prices, actual money received and remaining design work", async () => {

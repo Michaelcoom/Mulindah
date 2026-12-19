@@ -3,8 +3,11 @@ import { test } from "node:test";
 import { db } from "./shop-db.mjs";
 
 const { quotePhoto } = await import("../src/lib/photo.ts");
-const { createInvoice, createOrder, readOrder, readInvoice } = await import("../src/lib/orders.ts");
+const { createInvoice, createOrder, readOrder, readInvoice, readOrderProducts } = await import("../src/lib/orders.ts");
+const { readPhotoSizes, savePhotoSize } = await import("../src/lib/photo-sizes.ts");
 const { reviseJob } = await import("../src/lib/order-corrections.ts");
+const { finishSheet } = await import("../src/lib/finish-sheet.ts");
+const { readDashboard, readQueueArrivals } = await import("../src/lib/dashboard.ts");
 const { ROLE_LABEL, storedRole } = await import("../src/lib/roles.ts");
 
 const foto = { id: 1, username: "studio", role: "photographer" };
@@ -20,17 +23,18 @@ const line = (values, quantity = 1, photoPrints) => ({ productTypeId, optionId: 
 const pas = (speed, count) => line({ category: "Foto", service: "Pas Foto", speed }, 1, [{ size: "3x4", count: String(count) }]);
 const create = (items, user = foto) => createOrder(user, "Studio", "", crypto.randomUUID(), items);
 
-test("Foto has its own services, sizes and per-unit rates", () => {
+test("Foto has its own services, sizes and per-unit rates", async () => {
+  const sizes = await readPhotoSizes();
   assert.equal(ROLE_LABEL.photographer, "Foto");
   const edits = { "Ganti Warna Latar": 5000, Tulisan: 10000, "Ganti Latar": 15000,
     "Gabung (stitch)": 20000, "Jas/Baju": 25000, "Background/Full Latar": 25000 };
-  for (const [service, price] of Object.entries(edits)) assert.equal(quotePhoto({ category: "Edit", service }).unitPrice, price);
-  assert.equal(quotePhoto({ category: "Foto", service: "Foto Gaya", people: "5" }).unitPrice, 50000);
-  assert.equal(quotePhoto({ category: "Foto", service: "Foto Group" }).unitPrice, 100000);
+  for (const [service, price] of Object.entries(edits)) assert.equal(quotePhoto(sizes, { category: "Edit", service }).unitPrice, price);
+  assert.equal(quotePhoto(sizes, { category: "Foto", service: "Foto Gaya", people: "5" }).unitPrice, 50000);
+  assert.equal(quotePhoto(sizes, { category: "Foto", service: "Foto Group" }).unitPrice, 100000);
   for (const size of ["2x2", "2x3", "3x4", "5x5", "4x6", "6x9 (2R)"]) {
     for (const speed of ["Express", "Reguler"]) {
-      assert.equal(quotePhoto({ category: "Cetak Foto", service: "Pas Foto", size, speed }).unitPrice, speed === "Express" ? 4000 : 3000);
-      assert.equal(quotePhoto({ category: "Foto", service: "Pas Foto", speed }, [{ size, count: "2" }]).unitPrice,
+      assert.equal(quotePhoto(sizes, { category: "Cetak Foto", service: "Pas Foto", size, speed }).unitPrice, speed === "Express" ? 4000 : 3000);
+      assert.equal(quotePhoto(sizes, { category: "Foto", service: "Pas Foto", speed }, [{ size, count: "2" }]).unitPrice,
         speed === "Express" ? 45000 : 30000);
     }
   }
@@ -39,9 +43,58 @@ test("Foto has its own services, sizes and per-unit rates", () => {
       "16R": 125000, "16RS": 150000, "20R": 175000, "24R": 250000, "24RS": 300000 },
     Canvas: { "16R": 250000, "20R": 300000, "24R": 500000 },
   };
-  for (const [service, sizes] of Object.entries(rates)) {
-    for (const [size, price] of Object.entries(sizes)) assert.equal(quotePhoto({ category: "Cetak Foto", service, size }).unitPrice, price);
+  for (const [service, prices] of Object.entries(rates)) {
+    for (const [size, price] of Object.entries(prices)) assert.equal(quotePhoto(sizes, { category: "Cetak Foto", service, size }).unitPrice, price);
   }
+});
+
+function sizeForm(name, price, active = true) {
+  const form = new FormData();
+  form.set("name", name);
+  if (price != null) form.set("unitPrice", price);
+  if (active) form.set("active", "on");
+  return form;
+}
+
+test("Admin sizes have independent rates per service and inactive sizes remain usable on existing SKs", async () => {
+  const add = (service, name, price) => savePhotoSize(service, null, sizeForm(name, price));
+  for (const [service, name, price] of [["Other", "5R", 50], ["Canvas", "  ", 50], ["Ukuran R", "5R", null],
+    ["Ukuran R", "5R", -1], ["Ukuran R", "5R", "1.5"], ["Ukuran R", "4r", 100], ["Pas Foto", "3 × 4", null]]) {
+    assert.ok((await add(service, name, price)).error);
+  }
+  assert.ok((await add("Ukuran R", " 5 r ", "7,500")).message);
+  assert.ok((await add("Ukuran R", "5R", 12000)).error);
+  assert.ok((await add("Canvas", "5R", 25000)).message);
+  const catalog = async () => (await readOrderProducts(foto.role))[0].photoSizes.filter((size) => size.service === "Ukuran R");
+  const sizes = await catalog();
+  assert.deepEqual(sizes.slice(0, 4).map((size) => size.name), ["3R", "4R", "5R", "10R"]);
+  const sizeId = sizes[2].id;
+  const item = (service) => line({ category: "Cetak Foto", service, size: "5R" }, 2);
+  const id = await create([item("Ukuran R"), item("Canvas")]);
+  const { order, jobs } = await readOrder(id, undefined, true);
+  assert.deepEqual(jobs.map((job) => job.defaultPrice), [7500, 25000]);
+  const invoice = new FormData();
+  invoice.set("orderRevision", order.updatedAt);
+  invoice.set("paymentStatus", "belum_bayar");
+  for (const job of jobs) invoice.set(`standard:${job.id}`, job.defaultPrice);
+  assert.ok((await savePhotoSize("Ukuran R", sizeId, sizeForm("5R", 8000, false))).message);
+  assert.ok(!(await catalog()).some((size) => size.name === "5R"));
+  await assert.rejects(create([item("Ukuran R")]), /foto/i);
+  await assert.rejects(createInvoice(kasir, id, invoice), /sudah berubah/);
+  invoice.set(`standard:${jobs[0].id}`, 8000);
+  await createInvoice(kasir, id, invoice);
+  await savePhotoSize("Ukuran R", sizeId, sizeForm("5R", 9000));
+  assert.equal((await catalog()).find((size) => size.name === "5R").unitPrice, 9000);
+  assert.equal((await readInvoice(id)).invoice.total, 66000);
+});
+
+test("New Pas Foto sizes share the usual rates and included prints", async () => {
+  assert.ok((await savePhotoSize("Pas Foto", null, sizeForm("4x5", 1))).message);
+  const id = await create([
+    line({ category: "Foto", service: "Pas Foto", speed: "Reguler" }, 1, [{ size: "4x5", count: "5" }]),
+    line({ category: "Cetak Foto", service: "Pas Foto", speed: "Express", size: "4x5" }),
+  ]);
+  assert.deepEqual((await readOrder(id, undefined, true)).jobs.map((job) => job.defaultPrice), [39000, 4000]);
 });
 
 test("Each Pas Foto session includes two prints across all sizes and the cashier charges extras only once", async () => {
@@ -51,7 +104,7 @@ test("Each Pas Foto session includes two prints across all sizes and the cashier
     line({ category: "Edit", service: "Tulisan" }, 3), line({ category: "Cetak Foto", service: "Canvas", size: "16R" }, 2)]);
   const { order, jobs } = await readOrder(id, undefined, true);
   assert.equal(new Set(jobs.map((job) => job.sheetId)).size, 1);
-  assert.ok(jobs.every((job) => job.productionStatus === "cetak" && !job.hasDimensions));
+  assert.ok(jobs.every((job) => job.productionStatus === "foto" && !job.hasDimensions));
   assert.deepEqual(jobs.map((job) => job.defaultPrice), [45000, 30000, 57000, 39000, 10000, 250000]);
   assert.deepEqual(jobs[2].specifications.photoPrints, mixed.specifications.photoPrints);
   assert.match(JSON.stringify(jobs[2].specifications.details), /5 lembar \(2 gratis \+ 3 tambahan\)/);
@@ -86,10 +139,51 @@ test("Revising Pas Foto recalculates the price and clears stale print details", 
   }
   assert.equal((await revise(pas("Express", 5))).defaultPrice, 57000);
   const edited = await revise(line({ category: "Edit", service: "Jas/Baju", speed: "Express" }, 2, [{ size: "3x4", count: "4" }]));
+  assert.equal(edited.productionStatus, "foto");
   assert.equal(edited.defaultPrice, 25000);
   assert.equal(edited.quantity, 2);
   assert.equal(edited.specifications.photoPrints, undefined);
   assert.equal(edited.specifications.values.speed, undefined);
+});
+
+test("Foto owns the grouped SK through completion, with no Cetak queue, alert or stock duplication", async () => {
+  const before = await readDashboard("cetak", 1);
+  const id = await create([pas("Express", 5), line({ category: "Cetak Foto", service: "Ukuran R", size: "4R" }, 3)]);
+  const { order, jobs } = await readOrder(id);
+  const { sheetId, updatedAt } = jobs[0];
+  const queued = async (role, owner = null, started = false) =>
+    (await readDashboard(role, 1, owner, started)).jobs.filter((job) => job.orderId === id);
+  assert.equal((await queued("photographer", foto.id))[0].productionStatus, "foto");
+  assert.equal((await queued("photographer", 99)).length, 0);
+  assert.equal((await queued("kasir")).length, 1);
+  assert.equal((await queued("cetak")).length, 0);
+  assert.equal((await queued("cetak", null, true)).length, 0);
+  assert.equal((await readQueueArrivals("cetak", "printer", before.cursor)).count, 0);
+  assert.equal((await readQueueArrivals("kasir", "cashier", before.cursor)).count, 1);
+  const form = new FormData();
+  form.set("orderRevision", order.updatedAt);
+  form.set("paymentStatus", "belum_bayar");
+  jobs.forEach((job) => form.set(`price:${job.id}`, 10000));
+  await createInvoice(kasir, id, form);
+  assert.equal((await queued("cetak")).length, 0);
+  assert.equal((await queued("kasir")).length, 0);
+  await assert.rejects(finishSheet({ ...foto, id: 99 }, sheetId, updatedAt), /tidak ditemukan/);
+  await assert.rejects(finishSheet(kasir, sheetId, updatedAt), /tidak ditemukan/);
+  await assert.rejects(finishSheet(foto, sheetId, updatedAt - 1), /berubah/);
+  await db.run("INSERT INTO stock_items (product_type_id, per_unit, minimum) VALUES (?, 1, 0)", productTypeId);
+  const { cursor } = await readDashboard("kasir", 1);
+  await finishSheet(foto, sheetId, updatedAt);
+  const saved = await readOrder(id);
+  assert.ok(saved.jobs.every((job) => job.productionStatus === "selesai" && job.printedBy === foto.username && job.printedAt));
+  assert.equal(saved.order.paymentStatus, "belum_bayar");
+  assert.equal((await queued("kasir"))[0].productionStatus, "selesai");
+  assert.equal((await readQueueArrivals("kasir", "cashier", cursor)).completed, 1);
+  assert.equal((await readQueueArrivals("cetak", "printer", cursor)).completed, 0);
+  assert.deepEqual((await readDashboard("cetak", 1)).metrics, before.metrics);
+  await assert.rejects(finishSheet(foto, sheetId, updatedAt), /sudah selesai/);
+  await assert.rejects(finishSheet({ ...kasir, role: "pickup" }, sheetId), /sudah selesai/);
+  assert.deepEqual(await db.values("SELECT delta FROM stock_movements WHERE sheet_id = ?", sheetId), [-4]);
+  assert.equal(await db.value("SELECT COUNT(*) FROM history WHERE order_id = ? AND from_value = 'foto' AND to_value = 'selesai' AND actor_id = ?", id, foto.id), 2);
 });
 
 test("Invalid sizes, quantities, group sizes and unauthorized orders are rejected on the server", async () => {

@@ -356,7 +356,8 @@ export async function streamJobFile(jobId: string, fileId: number, { preview, fo
   const entry = await db.get<StoredLocation & { size: number; slot: SashSlot | null; mediaType: string | null }>(
     `SELECT original_name AS name, storage_name AS storageName, size_bytes AS size, sash_slot AS slot, media_type AS mediaType FROM job_files
     WHERE job_id = ? AND id = ? AND replaced_at IS NULL AND pickup_removed_at IS NULL
-      AND (? = 0 OR NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = job_files.job_id AND j.production_status = 'kasir'))`,
+      AND (? = 0 OR NOT EXISTS (SELECT 1 FROM jobs j JOIN product_types p ON p.id = j.product_type_id
+        WHERE j.id = job_files.job_id AND (j.production_status = 'kasir' OR p.catalog_key = 'foto')))`,
     jobId, fileId, Number(forPrinter),
   );
   if (!entry) throw new FileRequestError("File tidak ditemukan.", 404);

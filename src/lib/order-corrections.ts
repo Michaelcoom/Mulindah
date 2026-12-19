@@ -4,7 +4,7 @@ import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { formText, readRupiah, validCustomerName, validPhoneNumber } from "@/lib/form-values";
 import { insertHistory, recordHistory } from "@/lib/history";
 import { cashMethod, cashStatus, isApproved, isSettled, PAYMENT_METHOD, PRODUCTION_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
-import { canSelectProduct, discountedTotal, OrderInputError, readInvoice, readInvoicePrices, readJobSpecifications, readNonnegativeInteger, readOrder, readProductTypes, validDimensions, type Job, type ProductType } from "@/lib/orders";
+import { discountedTotal, OrderInputError, readInvoice, readInvoicePrices, readJobSpecifications, readNonnegativeInteger, readOrder, readOrderProducts, validDimensions, type Job, type ProductType } from "@/lib/orders";
 import { isUsername } from "@/lib/password";
 import { deletePickupFiles, queuePickupFileDeletion } from "@/lib/production-files";
 import { paymentChanges } from "@/lib/transaction-recap";
@@ -78,7 +78,7 @@ function readJobEdit(job: Job, form: FormData, products: ProductType[]) {
   }
   const validatePhoto = type.catalogKey === PHOTO_KEY && !hasDimensions;
   const specifications = typeChanged || rawSpecifications || validatePhoto
-    ? readJobSpecifications(type.catalogKey, submitted, quantity)
+    ? readJobSpecifications(type, submitted, quantity, typeChanged ? undefined : job.specifications)
     : job.specifications;
   const direct = type.requiresDesign === 0 || skipsDesign(specifications.values ?? {});
   return { job, type, option, width, height, unit, quantity, notes, specifications, hasDimensions, direct };
@@ -89,8 +89,11 @@ function readCorrection(job: Job, form: FormData, products: ProductType[], bille
   const field = (name: string) => form.get(`${job.id}:${name}`);
   let status = formText(field("status"));
   if (!Object.hasOwn(PRODUCTION_STATUS, status)) throw new OrderInputError(`Status produksi tidak valid untuk ${job.id}.`);
-  const initial = initialProductionStatus(line.direct, line.specifications);
-  if (!billed && initial === "kasir" && isUnstarted(job)) {
+  const initial = initialProductionStatus(line.type.catalogKey, line.direct, line.specifications);
+  if (status === "foto" && initial !== "foto") status = initial;
+  if (initial === "foto" && status !== "selesai" && status !== "diambil") {
+    status = "foto";
+  } else if (!billed && initial === "kasir" && isUnstarted(job)) {
     if (status === "selesai" || status === "diambil") throw new OrderInputError(`Buat nota terlebih dahulu untuk ${job.id}.`);
     status = "kasir";
   } else if (status === "kasir" || (status === "desain" && line.direct)) {
@@ -108,7 +111,7 @@ function readCorrection(job: Job, form: FormData, products: ProductType[], bille
 }
 
 function isUnstarted(job: Job) {
-  return !job.printOpened && (job.productionStatus === "kasir" || job.productionStatus === "desain" || job.productionStatus === "cetak");
+  return !job.printOpened && !isFinished(job.productionStatus);
 }
 
 export function canReviseJob(user: SessionUser, createdBy: number, job: Job) {
@@ -126,7 +129,7 @@ export async function reviseJob(user: SessionUser, orderId: number, jobId: strin
     }
     const { order, jobs } = result;
     checkRevision(form.get("revision"), order.updatedAt);
-    const products = (await readProductTypes(true, tx)).filter((product) => canSelectProduct(user, product));
+    const products = await readOrderProducts(user.role, true, tx);
     const line = readJobEdit(job, form, products);
     const { type, option, width, height, unit, quantity, notes, specifications, hasDimensions, direct } = line;
     const customerName = formText(form.get("customer"));
@@ -153,7 +156,7 @@ export async function reviseJob(user: SessionUser, orderId: number, jobId: strin
       await tx.run(`UPDATE invoices SET voided_at = ?, voided_by = ?, previous_order = ?
         WHERE id = ? AND voided_at IS NULL`, at, user.id, JSON.stringify(result), order.invoiceId);
     }
-    const status = initialProductionStatus(direct, specifications);
+    const status = initialProductionStatus(type.catalogKey, direct, specifications);
     await tx.run(`UPDATE jobs SET product_type_id = ?, product_option_id = ?, width = ?, height = ?, dimension_unit = ?,
       quantity = ?, notes = ?, specifications = ?, has_dimensions = ?, direct_to_print = ?, production_status = ?,
       printed_by = NULL, printed_at = NULL, updated_at = ? WHERE id = ?`,
@@ -162,7 +165,7 @@ export async function reviseJob(user: SessionUser, orderId: number, jobId: strin
     // Voiding a shared nota also holds the other unstarted Desain Jadi items.
     if (order.invoiceId) {
       const waiting = jobs.filter((item) => item.id !== jobId && !item.printOpened && item.productionStatus === "cetak"
-        && initialProductionStatus(Boolean(item.directToPrint), item.specifications) === "kasir");
+        && initialProductionStatus(item.catalogKey, Boolean(item.directToPrint), item.specifications) === "kasir");
       await tx.batch(waiting.flatMap((item) => [
         { sql: "UPDATE jobs SET production_status = 'kasir', updated_at = ? WHERE id = ?", args: [at, item.id] },
         insertHistory({ actorId: user.id, orderId, jobId: item.id, type: "production_status", from: "cetak", to: "kasir", reason, at }),
@@ -265,7 +268,7 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
     if (!validCustomerName(customerName) || !validPhoneNumber(phoneNumber)) throw new OrderInputError("Periksa nama dan nomor HP pelanggan.");
     if (reason.length > 500) throw new OrderInputError("Alasan maksimal 500 karakter.");
 
-    const products = await readProductTypes(true, db);
+    const products = await readOrderProducts("admin", true, db);
     const lines = jobs.map((job) => readCorrection(job, form, products, Boolean(invoice)));
     const subtotal = lines.reduce((sum, line) => sum + line.quantity * (line.price ?? 0), 0);
     const total = discountedTotal(subtotal, invoice?.discount ?? 0);

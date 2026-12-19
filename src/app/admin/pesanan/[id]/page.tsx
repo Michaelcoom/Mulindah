@@ -5,7 +5,7 @@ import { AdminForm } from "@/components/admin-form";
 import { RupiahInput } from "@/components/rupiah-input";
 import { requireRole } from "@/lib/auth";
 import { formatRupiah, paymentMethods, PRODUCTION_STATUS } from "@/lib/order-values";
-import { readInvoice, readNonnegativeInteger, readOrder, readProductTypes } from "@/lib/orders";
+import { readInvoice, readNonnegativeInteger, readOrder, readOrderProducts } from "@/lib/orders";
 import { saveCorrection } from "./actions";
 import { ProductFields } from "@/components/product-fields";
 import { PHOTO_KEY } from "@/lib/catalog";
@@ -16,7 +16,7 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
   await requireRole("admin");
   const id = readNonnegativeInteger((await params).id);
   if (!id) notFound();
-  const [result, billing, products] = await Promise.all([readOrder(id), readInvoice(id), readProductTypes(true)]);
+  const [result, billing, products] = await Promise.all([readOrder(id), readInvoice(id), readOrderProducts("admin", true)]);
   if (!result) notFound();
   const { order, jobs } = result;
   const groups = Map.groupBy(jobs, (job) => job.sheetId);
@@ -45,7 +45,8 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
               <label className="grid gap-1.5 text-sm font-semibold">
                 Status produksi
                 <select name={`${job.id}:status`} aria-label="Status produksi" className="field-control" defaultValue={job.productionStatus}>
-                  {Object.entries(PRODUCTION_STATUS).map(([value, label]) => (
+                  {Object.entries(PRODUCTION_STATUS).filter(([value]) => job.catalogKey === PHOTO_KEY
+                    ? ["foto", "selesai", "diambil"].includes(value) : value !== "foto").map(([value, label]) => (
                     value !== "kasir" || job.productionStatus === "kasir" ? <option key={value} value={value}>{label}</option> : null
                   ))}
                 </select>

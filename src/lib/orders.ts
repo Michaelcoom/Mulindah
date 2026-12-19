@@ -2,7 +2,8 @@ import "server-only";
 
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { readRupiah } from "@/lib/form-values";
-import { quotePhoto } from "@/lib/photo";
+import { quotePhoto, selectableSizes, type PhotoSize } from "@/lib/photo";
+import { readPhotoSizes } from "@/lib/photo-sizes";
 import { insertHistory } from "@/lib/history";
 import { cashMethod, cashStatus, PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { paymentChanges } from "@/lib/transaction-recap";
@@ -17,6 +18,7 @@ export type ProductType = {
   requiresDesign: 0 | 1;
   active: 0 | 1;
   catalogKey: string | null;
+  photoSizes?: PhotoSize[];
   unitPrice?: number | null;
   options: { id: number; name: string; active: 0 | 1; unitPrice?: number | null }[];
 };
@@ -100,6 +102,17 @@ export async function readProductTypes(includeInactive = false, transaction?: Da
   return [...types.values()];
 }
 
+export async function readOrderProducts(role: SessionUser["role"], includeInactive = false, transaction?: DatabaseQueries) {
+  const products = (await readProductTypes(includeInactive, transaction))
+    .filter((product) => role === "admin" || canSelectProduct(role, product));
+  const photo = products.find((product) => product.catalogKey === PHOTO_KEY);
+  if (photo) {
+    const sizes = await readPhotoSizes(transaction);
+    photo.photoSizes = includeInactive ? sizes : selectableSizes(sizes);
+  }
+  return products;
+}
+
 export async function listOrders(query: string, page: number, photographerId: number | null = null) {
   const pageSize = 25;
   const rows = await (await getDatabase()).all(`SELECT o.id, o.customer_name AS customerName, o.created_at AS createdAt,
@@ -147,11 +160,13 @@ export async function readOrder(id: number, transaction?: DatabaseQueries, inclu
   if (!rows.length) return null;
   const { customerName, phoneNumber, createdAt, orderUpdatedAt, createdBy, invoiceId, paymentStatus } = rows[0];
   const order = { id, customerName, phoneNumber, createdAt, updatedAt: orderUpdatedAt, createdBy, invoiceId, paymentStatus };
+  // An unbilled SK still needs its standard price after a size has been deactivated.
+  const photoSizes = includePrices && rows.some((row) => row.catalogKey === PHOTO_KEY) ? await readPhotoSizes(db) : [];
   const jobs = rows.flatMap(({ customerName, phoneNumber, createdAt, orderUpdatedAt, createdBy, invoiceId, paymentStatus, ...job }) => {
     if (job.id === null) return [];
     const specifications = readStoredJobSpecifications(job.catalogKey, job.specifications);
     if (includePrices && job.catalogKey === PHOTO_KEY && specifications.values?.category) {
-      job.defaultPrice = quotePhoto(specifications.values, specifications.photoPrints)?.unitPrice ?? null;
+      job.defaultPrice = quotePhoto(photoSizes, specifications.values, specifications.photoPrints)?.unitPrice ?? null;
     }
     return [{ ...job, specifications }];
   });
@@ -174,8 +189,8 @@ function readStoredJobSpecifications(catalogKey: string | null, raw: string): Jo
   };
 }
 
-export function canSelectProduct(user: SessionUser, product: ProductType) {
-  return user.role === "photographer" ? product.catalogKey === PHOTO_KEY : user.role === "designer" && product.catalogKey !== PHOTO_KEY;
+function canSelectProduct(role: SessionUser["role"], product: ProductType) {
+  return role === "photographer" ? product.catalogKey === PHOTO_KEY : role === "designer" && product.catalogKey !== PHOTO_KEY;
 }
 
 function objectValue(value: unknown): Record<string, unknown> {
@@ -192,13 +207,14 @@ export function validDimensions(width: number, height: number, unit: string) {
   return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 && Boolean(unit) && unit.length <= 12;
 }
 
-export function readJobSpecifications(catalogKey: string | null, raw: unknown, quantity: number): JobSpecifications {
+export function readJobSpecifications(product: ProductType, raw: unknown, quantity: number, previous?: JobSpecifications): JobSpecifications {
+  const { catalogKey } = product;
   const config = catalogProduct(catalogKey);
   if (!config) return {};
   const submitted = objectValue(raw);
   const inputs = objectValue(submitted.values);
   if (catalogKey === PHOTO_KEY) {
-    const quote = quotePhoto(inputs, submitted.photoPrints);
+    const quote = quotePhoto(selectableSizes(product.photoSizes ?? [], previous), inputs, submitted.photoPrints);
     if (!quote) throw new OrderInputError(inputs.service === "Foto Gaya"
       ? "Foto Gaya hanya untuk 1–5 orang." : "Periksa layanan foto, ukuran, dan jumlah cetak.");
     if (quote.specifications.photoPrints && quantity !== 1) throw new OrderInputError("Gunakan satu item per sesi Pas Foto.");
@@ -291,7 +307,7 @@ export async function createOrder(user: SessionUser, customerName: string, phone
       VALUES ((SELECT id FROM next_order_id), ?, ?, ?, ?, ?, ?)`,
       customerName, phoneNumber, user.id, now, now, key);
     const orderId = Number(insert.lastInsertRowid);
-    const products = new Map((await readProductTypes(false, db)).map((product) => [product.id, product]));
+    const products = new Map((await readOrderProducts(user.role, false, db)).map((product) => [product.id, product]));
     const insertJob = `INSERT INTO jobs (id, order_id, product_type_id, product_option_id, width, height,
       dimension_unit, quantity, production_status, designer_username, created_at, updated_at, has_dimensions, direct_to_print, notes, specifications, sheet_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
@@ -302,7 +318,7 @@ export async function createOrder(user: SessionUser, customerName: string, phone
       const jobId = `SK-${formatOrderNumber(orderId)}-${sequence}`;
       if (!sheetIds.has(item.productTypeId)) sheetIds.set(item.productTypeId, jobId);
       const product = products.get(item.productTypeId);
-      if (!product || !canSelectProduct(user, product)) throw new OrderInputError(`Jenis pada item ${index + 1} tidak tersedia untuk akun ini.`);
+      if (!product || !canSelectProduct(user.role, product)) throw new OrderInputError(`Jenis pada item ${index + 1} tidak tersedia untuk akun ini.`);
       if (item.optionId !== null && !product.options.some((option) => option.id === item.optionId)) {
         throw new OrderInputError(`Subjenis pada item ${index + 1} tidak tersedia untuk jenis tersebut.`);
       }
@@ -311,9 +327,9 @@ export async function createOrder(user: SessionUser, customerName: string, phone
       if (hasDimensions && !validDimensions(item.width, item.height, item.unit)) {
         throw new OrderInputError(`Isi panjang, lebar, dan satuan untuk item ${index + 1}.`);
       }
-      const specifications = readJobSpecifications(product.catalogKey, item.specifications, item.quantity);
+      const specifications = readJobSpecifications(product, item.specifications, item.quantity);
       const direct = product.requiresDesign === 0 || skipsDesign(specifications.values ?? {});
-      const status = initialProductionStatus(direct, specifications);
+      const status = initialProductionStatus(product.catalogKey, direct, specifications);
       return [
         { sql: insertJob, args: [jobId, orderId, item.productTypeId, item.optionId,
           hasDimensions ? item.width : 1, hasDimensions ? item.height : 1, hasDimensions ? item.unit : "cm",

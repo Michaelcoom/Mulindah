@@ -29,7 +29,7 @@ npm.cmd run start
 
 Choose a password for `admin` during seeding. Open `http://localhost:3000` and use **Admin → Pengguna** to create the staff accounts. The dependency install needs registry access. The install command uses the SQLite package's bundled Windows binary. The built app runs offline on the LAN.
 
-For a test installation, use `npm.cmd run db:seed -- --demo` in place of the seed command above. The script adds example orders and prints a generated password for any newly created `demo-designer`, `demo-kasir`, `demo-cetak`, and `demo-pickup` accounts.
+For a test installation, use `npm.cmd run db:seed -- --demo` in place of the seed command above. The script adds example orders and prints a generated password for any newly created `demo-designer`, `demo-foto`, `demo-kasir`, `demo-cetak`, and `demo-pickup` accounts.
 
 For updates, stop the running server or its scheduled task, run `npm.cmd ci --ignore-scripts` if the lockfile changed, then run `npm.cmd run build` and start the server again. SQLite schema updates run automatically when the application opens the database.
 
@@ -53,8 +53,10 @@ For a manual Windows configuration, note the current subnet, gateway, and DNS fr
 
 ## Run the shop workflow
 
-- **Designer** creates SKs. **Desain Jadi** accepts files immediately and waits at **Menunggu nota** until Kasir saves the nota, even when it is still unpaid. A revision that voids the nota returns unstarted Desain Jadi items to Kasir. Foto and Konter still go directly to Cetak. Items needing design work still require payment approval and design completion.
-- **Foto** creates an SK with **Edit**, **Foto**, and **Cetak Foto** items. Enter one **Pas Foto** session per item. **Jumlah cetak** includes the two free prints, even when split across sizes with **Tambah ukuran**. Five prints cost Rp57.000 Express or Rp39.000 Reguler. For prints without a session, choose **Cetak Foto**. The service rates in `src/lib/photo.ts` supply the standard prices on new notas.
+- **Designer** creates SKs. **Desain Jadi** accepts files immediately and waits at **Menunggu nota** until Kasir saves the nota, even when it is still unpaid. A revision that voids the nota returns unstarted Desain Jadi items to Kasir. Konter goes directly to Cetak. Items needing design work still require payment approval and design completion.
+- **Foto** creates an SK with **Edit**, **Foto**, and **Cetak Foto** items. Enter one **Pas Foto** session per item. **Jumlah cetak** includes the two free prints, even when split across sizes with **Tambah ukuran**. Five prints cost Rp57.000 Express or Rp39.000 Reguler. For prints without a session, choose **Cetak Foto**.
+- The Foto staff member who took the order prints it in **Ruang foto**. Open the order to preview the SK or select **Tandai siap diambil** when all its items are ready. This skips the Cetak queue. Kasir handles the nota, payment, and collection as usual.
+- In **Admin → Ukuran foto**, choose **Ukuran R** or **Canvas**, enter a size such as **5R** and its price per print, then click **Tambah ukuran**. **Pas Foto** sizes use the shared Express and Reguler rates. Open an existing size to change the price or disable it for new orders. Saved notas keep their original prices.
 - **Admin** can set optional unit prices in **Admin → Jenis dan subjenis** or **Stok**. The first matching price wins in this order — active stock variant, subjenis, active general stock, then jenis. Prices apply per ordered unit, independent of how many pieces are deducted from stock. Leave a field blank to fall back to the next price. Zero means free.
 - **Kasir** creates the nota, records payment, and scans at pickup after full payment. New notas fill in the saved unit price or leave an editable field if no price is set. Use **Harga khusus** for a one-off price on a line and **Pakai harga standar** to undo it. Changing a default leaves saved notas unchanged.
 - Use **Tambah diskon** to apply a percentage or a rupiah amount to the whole nota, including any special prices. Adjust **Harga akhir** to round the total. The nota stores the actual rupiah discount after rounding. **Edit nota** can change or remove it later.

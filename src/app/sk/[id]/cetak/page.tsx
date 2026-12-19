@@ -6,13 +6,14 @@ import { requireRole } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { readOrder } from "@/lib/orders";
 import { readPrintBatch } from "@/lib/production";
+import { PHOTO_KEY } from "@/lib/catalog";
 
 export const metadata: Metadata = { title: "Cetak SK" };
 
 export default async function PrintJobPage({ params, searchParams }: {
   params: Promise<{ id: string }>; searchParams: Promise<{ cetakan?: string | string[]; semua?: string }>;
 }) {
-  const user = await requireRole("admin", "kasir", "cetak");
+  const user = await requireRole("admin", "kasir", "cetak", "photographer");
   const { id } = await params;
   const db = await getDatabase();
   let operatorPrint: { id: number; name: string; opened: boolean } | undefined;
@@ -31,9 +32,11 @@ export default async function PrintJobPage({ params, searchParams }: {
   const result = await readOrder(orderId);
   const job = result?.jobs.find((entry) => entry.id === id);
   if (!result || !job) notFound();
+  if (user.role === "photographer" && (result.order.createdBy !== user.id || result.jobs.some((item) => item.catalogKey !== PHOTO_KEY))) notFound();
+  if (user.role === "cetak" && result.jobs.some((item) => selected?.has(item.sheetId) && item.catalogKey === PHOTO_KEY)) notFound();
   const groups = Map.groupBy(result.jobs, (item) => item.sheetId);
   const items = groups.get(job.sheetId)!;
-  const all = selected ? selected.size > 1 : (await searchParams).semua === "1";
+  const all = selected ? selected.size > 1 : user.role !== "photographer" && (await searchParams).semua === "1";
   const batch = all ? {
     revision: result.order.updatedAt,
     sheets: Array.from(groups, ([sheetId, lines]) => sheetId === job.sheetId || (selected && !selected.has(sheetId)) ? null : (

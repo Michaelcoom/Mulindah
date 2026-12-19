@@ -6,7 +6,7 @@ import { SearchPicker } from "@/components/search-picker";
 import { catalogProduct, PHOTO_KEY, SASH_HINTS, SASH_SLOTS, SASH_KEY, type JobSpecifications } from "@/lib/catalog";
 import { PhotoFields } from "@/components/photo-fields";
 import { RupiahInput } from "@/components/rupiah-input";
-import { quotePhoto } from "@/lib/photo";
+import { quotePhoto, selectableSizes } from "@/lib/photo";
 import type { Job, ProductType } from "@/lib/orders";
 
 export function ProductFields({ job, products, billing }: { job: Job; products: ProductType[]; billing?: { price?: number } }) {
@@ -20,8 +20,9 @@ export function ProductFields({ job, products, billing }: { job: Job; products: 
   const config = catalogProduct(type?.catalogKey ?? null);
   const hasDimensions = productId === job.productTypeId ? job.hasDimensions === 1 : !config || config.dimensions === "standard";
   const photo = type?.catalogKey === PHOTO_KEY && !hasDimensions;
-  const quote = photo && changed ? quotePhoto(specifications.values ?? {}, specifications.photoPrints) : null;
-  const originalRate = quote && job.catalogKey === PHOTO_KEY ? quotePhoto(job.specifications.values ?? {}, job.specifications.photoPrints)?.unitPrice : null;
+  const photoSizes = selectableSizes(type?.photoSizes ?? [], productId === job.productTypeId ? job.specifications : undefined);
+  const quote = photo && changed ? quotePhoto(photoSizes, specifications.values ?? {}, specifications.photoPrints) : null;
+  const originalRate = quote && job.catalogKey === PHOTO_KEY ? quotePhoto(photoSizes, job.specifications.values ?? {}, job.specifications.photoPrints)?.unitPrice : null;
   const price = quote && originalRate !== quote.unitPrice ? quote.unitPrice : billing?.price;
   const options = type?.options.filter((option) => option.active || option.id === job.optionId) ?? [];
   const productOptions = products.filter((item) => item.active || item.id === job.productTypeId).map((item) => ({
@@ -68,7 +69,7 @@ export function ProductFields({ job, products, billing }: { job: Job; products: 
       </div>
       {photo && <>
         <input type="hidden" name={`${job.id}:quantity`} value={quantity} />
-        <PhotoFields values={specifications.values ?? {}} photoPrints={specifications.photoPrints} quantity={quantity}
+        <PhotoFields sizes={photoSizes} values={specifications.values ?? {}} photoPrints={specifications.photoPrints} quantity={quantity}
           onChange={(values, photoPrints, count) => {
             setQuantity(count);
             updateSpecifications({ values, photoPrints });
