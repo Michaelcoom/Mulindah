@@ -72,11 +72,14 @@ function readJobEdit(job: Job, form: FormData, products: ProductType[]) {
   }
   if (notes.length > 1000) throw new OrderInputError("Catatan maksimal 1000 karakter.");
   const rawSpecifications = formText(field("specifications"));
-  let submitted: unknown;
+  let submitted: unknown = typeChanged ? undefined : job.specifications;
   if (rawSpecifications) {
     try { submitted = JSON.parse(rawSpecifications); } catch { throw new OrderInputError("Spesifikasi item tidak valid."); }
   }
-  const specifications = typeChanged || rawSpecifications ? readJobSpecifications(type.catalogKey, submitted) : job.specifications;
+  const validatePhoto = type.catalogKey === PHOTO_KEY && !hasDimensions;
+  const specifications = typeChanged || rawSpecifications || validatePhoto
+    ? readJobSpecifications(type.catalogKey, submitted, quantity)
+    : job.specifications;
   const direct = type.requiresDesign === 0 || skipsDesign(specifications.values ?? {});
   return { job, type, option, width, height, unit, quantity, notes, specifications, hasDimensions, direct };
 }

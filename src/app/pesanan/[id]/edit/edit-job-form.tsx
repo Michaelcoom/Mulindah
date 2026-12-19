@@ -24,14 +24,6 @@ export function EditJobForm({ job, products, order, customerLocked }: {
           </label>
         </div>
         <ProductFields job={job} products={products} />
-        <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
-          <label className="grid content-start gap-1.5 text-sm font-semibold">Jumlah
-            <input className="field-control" type="number" name={`${job.id}:quantity`} required min={1} step={1} defaultValue={job.quantity} />
-          </label>
-          <label className="grid gap-1.5 text-sm font-semibold">Catatan
-            <textarea className="field-control" name={`${job.id}:notes`} rows={2} maxLength={1000} defaultValue={job.notes} />
-          </label>
-        </div>
         {order.invoiceId && (
           <label className="flex items-start gap-3 rounded-lg bg-amber-100 p-4 text-sm text-amber-950">
             <input type="checkbox" className="mt-1 size-4 shrink-0" name="voidInvoice" value={order.invoiceId} required />

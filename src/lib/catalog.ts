@@ -21,8 +21,10 @@ export const STAMP_COLOR_KEYS = ["warna1", "warna2", "warna3"];
 type CatalogProduct = { group: string; dimensions?: "standard" | "positions"; fields?: readonly CatalogField[] };
 export type CatalogValues = Record<string, string | boolean>;
 export type PrintSize = { position: PrintPosition; width: string; height: string; unit: string };
+export type PhotoPrint = { size: string; count: string };
 export type JobSpecifications = {
   values?: CatalogValues;
+  photoPrints?: PhotoPrint[];
   details?: { label: string; value: string }[];
   sash?: Partial<Record<SashSlot, string>>;
   sizes?: PrintSize[];
@@ -60,7 +62,7 @@ export function isSideSashModel(model: string | boolean | undefined) {
 }
 
 const catalog: Record<string, CatalogProduct> = {
-  foto: { group: "Foto", dimensions: "standard" },
+  foto: { group: "Foto" },
   "burn-cd": { group: "Media Digital", fields: [choice("paket", "Paket CD", "Set Lengkap", "CD Saja", "Cover+Box")] },
   baliho: { group: LARGE, dimensions: "standard", fields: [art] },
   "x-banner": { group: LARGE, fields: [choice("bahan", "Bahan", "Albatros", "Baliho")] },

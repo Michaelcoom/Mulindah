@@ -84,7 +84,7 @@ const DASHBOARDS = {
     sort: `CASE WHEN ${PAID_OR_APPROVED} THEN 0 ELSE 1 END, j.created_at ASC`,
   },
   photographer: {
-    title: "Ruang fotografer", queue: "Surat kerja foto", empty: "Belum ada surat kerja foto.",
+    title: "Ruang foto", queue: "Surat kerja foto", empty: "Belum ada surat kerja foto.",
     metrics: [], filter: "p.catalog_key = 'foto'", sort: "j.created_at DESC",
   },
   kasir: {

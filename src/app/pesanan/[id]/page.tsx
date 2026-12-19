@@ -41,7 +41,9 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
     const { id, sheetId, product, option, quantity } = job;
     const lines = groups.get(sheetId)!;
     const field = variantField(job.catalogKey);
-    const variant = field && String(job.specifications.values?.[field] ?? "");
+    const variant = job.catalogKey === PHOTO_KEY ? job.specifications.details?.map(({ label, value }) =>
+      label === "Jumlah orang" ? `${value} orang` : label === "Edit" || label === "Cetak Foto" ? `${label} ${value}` : value).join(" · ")
+      : field && String(job.specifications.values?.[field] ?? "");
     return { id, sheetId, product, option, variant, quantity, price: billing?.prices.get(id),
       defaultPrice: billing ? undefined : job.defaultPrice, item: lines.length > 1 ? lines.indexOf(job) + 1 : null };
   });
@@ -114,8 +116,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                         </div>
                       </div>
                       <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                        <div><dt className="text-muted">Jumlah</dt><dd className="mt-0.5 font-semibold">{job.quantity}</dd></div>
-                        <div><dt className="text-muted">{job.catalogKey === PHOTO_KEY ? "Fotografer" : "Designer"}</dt><dd className="mt-0.5 font-semibold wrap-anywhere">{job.designerUsername}</dd></div>
+                        <div><dt className="text-muted">{job.specifications.photoPrints ? "Jumlah sesi" : "Jumlah"}</dt><dd className="mt-0.5 font-semibold">{job.quantity}</dd></div>
+                        <div><dt className="text-muted">{job.catalogKey === PHOTO_KEY ? "Foto" : "Designer"}</dt><dd className="mt-0.5 font-semibold wrap-anywhere">{job.designerUsername}</dd></div>
                         <div><dt className="text-muted">Dicetak oleh</dt><dd className="mt-0.5 font-semibold wrap-anywhere">{job.printedBy ?? "—"}</dd></div>
                         {jobSpecificationRows(job).map(({ label, value }, index) => (
                           <div key={`${label}-${index}`} className={label === "Catatan" ? "col-span-full" : ""}>

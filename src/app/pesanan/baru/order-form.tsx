@@ -7,7 +7,10 @@ import { saveOrder, type OrderFormState } from "@/app/pesanan/actions";
 import { FileUploadProgress } from "@/components/upload-progress";
 import { blankPrintSizes, CatalogFields, SablonSizes, SizeFields } from "@/components/catalog-fields";
 import { SearchPicker } from "@/components/search-picker";
-import { catalogProduct, skipsDesign, isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS, type CatalogValues, type PrintSize, type SashSlot } from "@/lib/catalog";
+import { PhotoFields } from "@/components/photo-fields";
+import { formatRupiah } from "@/lib/order-values";
+import { quotePhoto } from "@/lib/photo";
+import { catalogProduct, skipsDesign, isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS, type CatalogValues, type PhotoPrint, type PrintSize, type SashSlot } from "@/lib/catalog";
 import { selectUploadFiles, uploadJobs, validateUploadFiles, type SelectedFile, type UploadProgress } from "@/lib/job-upload";
 import type { ProductType } from "@/lib/orders";
 import { SashFields, type SashImages } from "./sash-fields";
@@ -16,18 +19,31 @@ function blankItem(key: number) {
   return { key, productTypeId: "", optionId: "", width: "", height: "", unit: "cm", quantity: "1", notes: "",
     photos: [] as SelectedFile[], sashImages: {} as SashImages, specifications: {
       values: {} as CatalogValues, sash: {} as Partial<Record<SashSlot, string>>, sizes: [] as PrintSize[],
+      photoPrints: undefined as PhotoPrint[] | undefined,
     },
   };
 }
 
 type Item = ReturnType<typeof blankItem>;
 
+function photoOrderTotal(items: Item[]) {
+  let total = 0;
+  for (const { specifications, quantity } of items) {
+    const quote = quotePhoto(specifications.values, specifications.photoPrints);
+    if (!quote || !/^\d+$/.test(quantity) || Number(quantity) < 1) return null;
+    total += quote.unitPrice * Number(quantity);
+  }
+  return Number.isSafeInteger(total) ? total : null;
+}
+
 export function OrderForm({ products, requestKey }: { products: ProductType[]; requestKey: string }) {
   const router = useRouter();
   const [customerName, setCustomerName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const defaultProductId = products.length === 1 ? String(products[0].id) : "";
+  const photoOrder = products.length === 1 && products[0].catalogKey === PHOTO_KEY;
   const [items, setItems] = useState(() => [{ ...blankItem(1), productTypeId: defaultProductId }]);
+  const photoTotal = photoOrder ? photoOrderTotal(items) : null;
   const [savedId, setSavedId] = useState<number | null>(null);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   const saved = useRef<{ id: number; jobIds: string[] } | null>(null);
@@ -78,6 +94,11 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
     return { error: null };
   }
 
+  function addItem() {
+    const key = nextKey.current++;
+    setItems((previous) => [...previous, { ...blankItem(key), productTypeId: defaultProductId }]);
+  }
+
   function updateItem(key: number, fields: Partial<Omit<Item, "key">>) {
     setItems((previous) => previous.map((item) => item.key === key ? { ...item, ...fields } : item));
   }
@@ -101,10 +122,7 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
       <fieldset disabled={pending || savedId !== null} className="panel min-w-0 divide-y divide-line">
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
           <h2 className="text-lg font-bold">Item surat kerja</h2>
-          <button type="button" className="action-secondary" onClick={() => {
-            const key = nextKey.current++;
-            setItems((previous) => [...previous, { ...blankItem(key), productTypeId: defaultProductId }]);
-          }}>Tambah item</button>
+          {!photoOrder && <button type="button" className="action-secondary" onClick={addItem}>Tambah item</button>}
         </div>
         {items.map((item, index) => {
           const product = products.find((product) => String(product.id) === item.productTypeId);
@@ -121,35 +139,42 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
                     onClick={() => setItems((previous) => previous.filter((entry) => entry.key !== item.key))}>Hapus item</button>
                 )}
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <SearchPicker label="Jenis" options={productChoices} value={item.productTypeId} required onChange={(productTypeId) => {
-                  if (productTypeId === item.productTypeId) return;
-                  const next = products.find((option) => String(option.id) === productTypeId);
-                  const sizes = catalogProduct(next?.catalogKey ?? null)?.dimensions === "positions" ? blankPrintSizes() : [];
-                  updateItem(item.key, { productTypeId, optionId: "", photos: [], sashImages: {}, width: "", height: "", unit: "cm",
-                    specifications: { values: {}, sash: {}, sizes } });
-                }} />
-                {options.length > 0 && (
-                  <SearchPicker label="Subjenis" value={item.optionId} options={[
-                    { label: "Tanpa subjenis", value: "" }, ...options.map(({ id, name }) => ({ label: name, value: String(id) })),
-                  ]} onChange={(optionId) => updateItem(item.key, { optionId })} />
-                )}
-                <CatalogFields fields={config?.fields ?? []} values={item.specifications.values} onChange={(values) =>
-                  updateItem(item.key, { specifications: { ...item.specifications, values },
-                    photos: product?.requiresDesign === 0 || skipsDesign(values) ? item.photos : [],
+              {photo ? (
+                <PhotoFields values={item.specifications.values} photoPrints={item.specifications.photoPrints} quantity={item.quantity}
+                  onChange={(values, photoPrints, quantity) => updateItem(item.key, {
+                    specifications: { ...item.specifications, values, photoPrints }, quantity,
                   })} />
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {product && (!config || config.dimensions === "standard") &&
-                  <SizeFields {...item} required update={(fields) => updateItem(item.key, fields)} />}
-                <label className="grid gap-1.5 text-sm font-semibold">
-                  Jumlah
-                  <input className="field-control" type="number" inputMode="numeric" min="1" step="1" required value={item.quantity}
-                    onChange={(event) => updateItem(item.key, { quantity: event.target.value })} />
-                </label>
-              </div>
-              {config?.dimensions === "positions" && <SablonSizes sizes={item.specifications.sizes.length ? item.specifications.sizes : blankPrintSizes()}
-                onChange={(sizes) => updateItem(item.key, { specifications: { ...item.specifications, sizes } })} />}
+              ) : <>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <SearchPicker label="Jenis" options={productChoices} value={item.productTypeId} required onChange={(productTypeId) => {
+                    if (productTypeId === item.productTypeId) return;
+                    const next = products.find((option) => String(option.id) === productTypeId);
+                    const sizes = catalogProduct(next?.catalogKey ?? null)?.dimensions === "positions" ? blankPrintSizes() : [];
+                    updateItem(item.key, { productTypeId, optionId: "", photos: [], sashImages: {}, width: "", height: "", unit: "cm",
+                      specifications: { values: {}, sash: {}, sizes, photoPrints: undefined } });
+                  }} />
+                  {options.length > 0 && (
+                    <SearchPicker label="Subjenis" value={item.optionId} options={[
+                      { label: "Tanpa subjenis", value: "" }, ...options.map(({ id, name }) => ({ label: name, value: String(id) })),
+                    ]} onChange={(optionId) => updateItem(item.key, { optionId })} />
+                  )}
+                  <CatalogFields fields={config?.fields ?? []} values={item.specifications.values} onChange={(values) =>
+                    updateItem(item.key, { specifications: { ...item.specifications, values },
+                      photos: product?.requiresDesign === 0 || skipsDesign(values) ? item.photos : [],
+                    })} />
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {product && (!config || config.dimensions === "standard") &&
+                    <SizeFields {...item} required update={(fields) => updateItem(item.key, fields)} />}
+                  <label className="grid gap-1.5 text-sm font-semibold">
+                    Jumlah
+                    <input className="field-control" type="number" inputMode="numeric" min="1" step="1" required value={item.quantity}
+                      onChange={(event) => updateItem(item.key, { quantity: event.target.value })} />
+                  </label>
+                </div>
+                {config?.dimensions === "positions" && <SablonSizes sizes={item.specifications.sizes.length ? item.specifications.sizes : blankPrintSizes()}
+                  onChange={(sizes) => updateItem(item.key, { specifications: { ...item.specifications, sizes } })} />}
+              </>}
               <label className="mt-3 grid gap-1.5 text-sm font-semibold">
                 Catatan
                 <textarea className="field-control" rows={2} maxLength={1000} value={item.notes}
@@ -170,6 +195,11 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
             </fieldset>
           );
         })}
+        {photoOrder && <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+          <button type="button" className="action-secondary" onClick={addItem}>Tambah item</button>
+          {photoTotal !== null &&
+            <strong className="text-lg tabular-nums" aria-live="polite">Total {formatRupiah(photoTotal)}</strong>}
+        </div>}
       </fieldset>
       {state.error && <p role="alert" className="form-error">{state.error}</p>}
       {progress && <FileUploadProgress value={progress} />}

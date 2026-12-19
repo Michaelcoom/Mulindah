@@ -25,7 +25,7 @@ const detailLabels: Record<string, string> = {
 
 type Row = {
   id: number; type: keyof typeof eventLabels; actor: string; date: number; orderId: number; customer: string;
-  jobId: string | null; invoiceId: string | null; designer: string | null; lastOperator: string | null;
+  jobId: string | null; invoiceId: string | null; designer: string | null; lastOperator: string | null; catalogKey: string | null;
   enteredName: string | null; from: string | null; to: string | null; reason: string | null;
 };
 type Search = { q?: string | string[]; pesanan?: string | string[]; halaman?: string | string[] };
@@ -67,7 +67,7 @@ function EventValues({ entry }: { entry: Row }) {
       <dl className="mt-2 grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]">
         {Object.entries(after).map(([field, value]) => (
           <div key={field} className="sm:contents">
-            <dt className="font-semibold">{detailLabels[field] ?? field}</dt>
+            <dt className="font-semibold">{field === "designer" && entry.catalogKey === "foto" ? "Foto" : detailLabels[field] ?? field}</dt>
             <dd className="text-muted wrap-anywhere">{detailValue(field, before[field])} → {detailValue(field, value)}</dd>
           </div>
         ))}
@@ -95,9 +95,10 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
   const db = await getDatabase();
   const entries = await db.all(`SELECT h.id, h.event_type AS type, u.username AS actor, h.created_at AS date, h.order_id AS orderId,
       o.customer_name AS customer, h.job_id AS jobId, i.id AS invoiceId, j.designer_username AS designer, j.printed_by AS lastOperator,
-      h.entered_name AS enteredName, h.from_value AS "from", h.to_value AS "to", h.reason
+      p.catalog_key AS catalogKey, h.entered_name AS enteredName, h.from_value AS "from", h.to_value AS "to", h.reason
     FROM history h JOIN users u ON u.id = h.actor_id JOIN orders o ON o.id = h.order_id
     LEFT JOIN jobs j ON j.id = h.job_id LEFT JOIN invoice_status i ON i.order_id = h.order_id
+    LEFT JOIN product_types p ON p.id = j.product_type_id
     WHERE (? IS NULL OR h.order_id = ?) AND (
       ? = '' OR instr(lower(h.job_id), lower(?)) > 0 OR instr(lower(i.id), lower(?)) > 0 OR
       instr(lower(o.customer_name), lower(?)) > 0 OR instr(lower(u.username), lower(?)) > 0 OR
@@ -144,7 +145,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
                 {entry.reason && <p className="mt-2 text-sm wrap-anywhere"><strong>Alasan</strong> {entry.reason}</p>}
                 {entry.jobId && (
                   <p className="mt-2 text-sm text-muted wrap-anywhere">
-                    Designer SK {entry.designer ?? "—"} · Operator SK saat ini {entry.lastOperator ?? "—"}
+                    {entry.catalogKey === "foto" ? "Foto" : "Designer"} SK {entry.designer ?? "—"} · Operator SK saat ini {entry.lastOperator ?? "—"}
                   </p>
                 )}
               </li>

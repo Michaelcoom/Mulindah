@@ -3,18 +3,26 @@
 import { useState } from "react";
 import { blankPrintSizes, CatalogFields, SablonSizes, SizeFields } from "@/components/catalog-fields";
 import { SearchPicker } from "@/components/search-picker";
-import { catalogProduct, SASH_HINTS, SASH_SLOTS, SASH_KEY, type JobSpecifications } from "@/lib/catalog";
+import { catalogProduct, PHOTO_KEY, SASH_HINTS, SASH_SLOTS, SASH_KEY, type JobSpecifications } from "@/lib/catalog";
+import { PhotoFields } from "@/components/photo-fields";
+import { RupiahInput } from "@/components/rupiah-input";
+import { quotePhoto } from "@/lib/photo";
 import type { Job, ProductType } from "@/lib/orders";
 
-export function ProductFields({ job, products }: { job: Job; products: ProductType[] }) {
+export function ProductFields({ job, products, billing }: { job: Job; products: ProductType[]; billing?: { price?: number } }) {
   const [productId, setProductId] = useState(job.productTypeId);
   const [optionId, setOptionId] = useState(job.optionId);
   const [size, setSize] = useState({ width: String(job.width), height: String(job.height), unit: job.unit });
   const [specifications, setSpecifications] = useState(job.specifications);
   const [changed, setChanged] = useState(false);
+  const [quantity, setQuantity] = useState(String(job.quantity));
   const type = products.find((item) => item.id === productId);
   const config = catalogProduct(type?.catalogKey ?? null);
   const hasDimensions = productId === job.productTypeId ? job.hasDimensions === 1 : !config || config.dimensions === "standard";
+  const photo = type?.catalogKey === PHOTO_KEY && !hasDimensions;
+  const quote = photo && changed ? quotePhoto(specifications.values ?? {}, specifications.photoPrints) : null;
+  const originalRate = quote && job.catalogKey === PHOTO_KEY ? quotePhoto(job.specifications.values ?? {}, job.specifications.photoPrints)?.unitPrice : null;
+  const price = quote && originalRate !== quote.unitPrice ? quote.unitPrice : billing?.price;
   const options = type?.options.filter((option) => option.active || option.id === job.optionId) ?? [];
   const productOptions = products.filter((item) => item.active || item.id === job.productTypeId).map((item) => ({
     value: String(item.id), label: item.name + (item.active ? "" : " (nonaktif)"),
@@ -35,17 +43,20 @@ export function ProductFields({ job, products }: { job: Job; products: ProductTy
       <input type="hidden" name={`${job.id}:unit`} value={size.unit} />
       {changed && <input type="hidden" name={`${job.id}:specifications`} value={JSON.stringify(specifications)} />}
       <div className="grid gap-3 sm:grid-cols-2">
-        <SearchPicker label="Jenis" required value={String(productId)} options={productOptions} onChange={(value) => {
+        {(!photo || products.length > 1) && <SearchPicker label="Jenis" required value={String(productId)} options={productOptions} onChange={(value) => {
           const selected = Number(value);
           if (selected === productId) return;
           setProductId(selected);
+          if (photo || products.find((item) => item.id === selected)?.catalogKey === PHOTO_KEY) {
+            setQuantity(selected === job.productTypeId ? String(job.quantity) : "1");
+          }
           setOptionId(selected === job.productTypeId ? job.optionId : null);
           setSize(selected === job.productTypeId ? { width: String(job.width), height: String(job.height), unit: job.unit }
             : { width: "", height: "", unit: "cm" });
           setSpecifications(selected === job.productTypeId ? job.specifications : {});
           setChanged(selected !== job.productTypeId);
-        }} />
-        {options.length > 0 && (
+        }} />}
+        {!photo && options.length > 0 && (
           <SearchPicker label="Subjenis" value={String(optionId ?? "")} options={[
             { value: "", label: "Tanpa subjenis" },
             ...options.map((option) => ({ value: String(option.id), label: option.name + (option.active ? "" : " (nonaktif)") })),
@@ -55,6 +66,14 @@ export function ProductFields({ job, products }: { job: Job; products: ProductTy
           required={changed || Boolean(job.specifications.values && (type?.catalogKey !== "stempel" || specifications.values?.warna1))}
           onChange={(values) => updateSpecifications({ ...specifications, values })} />
       </div>
+      {photo && <>
+        <input type="hidden" name={`${job.id}:quantity`} value={quantity} />
+        <PhotoFields values={specifications.values ?? {}} photoPrints={specifications.photoPrints} quantity={quantity}
+          onChange={(values, photoPrints, count) => {
+            setQuantity(count);
+            updateSpecifications({ values, photoPrints });
+          }} />
+      </>}
       {hasDimensions && (
         <div className="mt-3 grid grid-cols-3 gap-3">
           <SizeFields {...size} required update={(fields) => setSize({ ...size, ...fields })} />
@@ -75,6 +94,18 @@ export function ProductFields({ job, products }: { job: Job; products: ProductTy
           ))}
         </div>
       )}
+      <div className="mt-3 flex flex-wrap items-start gap-3">
+        {!photo && <label className="grid w-40 gap-1.5 text-sm font-semibold">Jumlah
+          <input className="field-control" type="number" name={`${job.id}:quantity`} required min={1} step={1} value={quantity}
+            onChange={(event) => setQuantity(event.target.value)} />
+        </label>}
+        <label className="grid min-w-48 flex-1 gap-1.5 text-sm font-semibold">Catatan
+          <textarea className="field-control" name={`${job.id}:notes`} rows={2} maxLength={1000} defaultValue={job.notes} />
+        </label>
+        {billing && <label className="grid gap-1.5 text-sm font-semibold">Harga satuan (Rp)
+          <RupiahInput key={price} name={`${job.id}:price`} required defaultValue={price} />
+        </label>}
+      </div>
     </>
   );
 }

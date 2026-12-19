@@ -2,6 +2,7 @@ import "server-only";
 
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { readRupiah } from "@/lib/form-values";
+import { quotePhoto } from "@/lib/photo";
 import { insertHistory } from "@/lib/history";
 import { cashMethod, cashStatus, PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { paymentChanges } from "@/lib/transaction-recap";
@@ -146,8 +147,14 @@ export async function readOrder(id: number, transaction?: DatabaseQueries, inclu
   if (!rows.length) return null;
   const { customerName, phoneNumber, createdAt, orderUpdatedAt, createdBy, invoiceId, paymentStatus } = rows[0];
   const order = { id, customerName, phoneNumber, createdAt, updatedAt: orderUpdatedAt, createdBy, invoiceId, paymentStatus };
-  const jobs = rows.flatMap(({ customerName, phoneNumber, createdAt, orderUpdatedAt, createdBy, invoiceId, paymentStatus, ...job }) =>
-    job.id === null ? [] : [{ ...job, specifications: readStoredJobSpecifications(job.catalogKey, job.specifications) }]);
+  const jobs = rows.flatMap(({ customerName, phoneNumber, createdAt, orderUpdatedAt, createdBy, invoiceId, paymentStatus, ...job }) => {
+    if (job.id === null) return [];
+    const specifications = readStoredJobSpecifications(job.catalogKey, job.specifications);
+    if (includePrices && job.catalogKey === PHOTO_KEY && specifications.values?.category) {
+      job.defaultPrice = quotePhoto(specifications.values, specifications.photoPrints)?.unitPrice ?? null;
+    }
+    return [{ ...job, specifications }];
+  });
   return { order, jobs };
 }
 
@@ -185,11 +192,19 @@ export function validDimensions(width: number, height: number, unit: string) {
   return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 && Boolean(unit) && unit.length <= 12;
 }
 
-export function readJobSpecifications(catalogKey: string | null, raw: unknown): JobSpecifications {
+export function readJobSpecifications(catalogKey: string | null, raw: unknown, quantity: number): JobSpecifications {
   const config = catalogProduct(catalogKey);
   if (!config) return {};
   const submitted = objectValue(raw);
   const inputs = objectValue(submitted.values);
+  if (catalogKey === PHOTO_KEY) {
+    const quote = quotePhoto(inputs, submitted.photoPrints);
+    if (!quote) throw new OrderInputError(inputs.service === "Foto Gaya"
+      ? "Foto Gaya hanya untuk 1–5 orang." : "Periksa layanan foto, ukuran, dan jumlah cetak.");
+    if (quote.specifications.photoPrints && quantity !== 1) throw new OrderInputError("Gunakan satu item per sesi Pas Foto.");
+    if (!Number.isSafeInteger(quote.unitPrice * quantity)) throw new OrderInputError("Jumlah foto terlalu besar.");
+    return quote.specifications;
+  }
   const values: CatalogValues = {};
   const details: NonNullable<JobSpecifications["details"]> = [];
   for (const field of config.fields ?? []) {
@@ -296,7 +311,7 @@ export async function createOrder(user: SessionUser, customerName: string, phone
       if (hasDimensions && !validDimensions(item.width, item.height, item.unit)) {
         throw new OrderInputError(`Isi panjang, lebar, dan satuan untuk item ${index + 1}.`);
       }
-      const specifications = readJobSpecifications(product.catalogKey, item.specifications);
+      const specifications = readJobSpecifications(product.catalogKey, item.specifications, item.quantity);
       const direct = product.requiresDesign === 0 || skipsDesign(specifications.values ?? {});
       const status = initialProductionStatus(direct, specifications);
       return [
@@ -390,14 +405,11 @@ export function readInvoicePrices(jobs: Pick<Job, "id" | "quantity" | "defaultPr
 export async function createInvoice(user: SessionUser, orderId: number, form: FormData) {
   const db = await getDatabase();
   return db.transaction(async (db) => {
-    const jobs = await db.all<Pick<Job, "id" | "quantity" | "productionStatus" | "defaultPrice"> & { billed: string | null; revision: number }>(
-      `SELECT j.id, j.quantity, j.production_status AS productionStatus, i.id AS billed, o.updated_at AS revision,
-       (SELECT unit_price FROM job_unit_prices WHERE id = j.id) AS defaultPrice
-       FROM jobs j JOIN orders o ON o.id = j.order_id
-       LEFT JOIN invoice_status i ON i.order_id = j.order_id WHERE j.order_id = ? ORDER BY j.id`, orderId);
-    if (jobs[0]?.billed) throw new OrderInputError("Nota sudah dibuat. Muat ulang halaman untuk melihatnya.");
-    if (!jobs.length) throw new OrderInputError("Pesanan belum memiliki surat kerja.");
-    if (readNonnegativeInteger(form.get("orderRevision")) !== jobs[0].revision) {
+    const result = await readOrder(orderId, db, true);
+    if (result?.order.invoiceId) throw new OrderInputError("Nota sudah dibuat. Muat ulang halaman untuk melihatnya.");
+    if (!result?.jobs.length) throw new OrderInputError("Pesanan belum memiliki surat kerja.");
+    const { jobs, order } = result;
+    if (readNonnegativeInteger(form.get("orderRevision")) !== order.updatedAt) {
       throw new OrderInputError("Pesanan sudah berubah. Muat ulang sebelum membuat nota.");
     }
     const previous = await pendingReturn(orderId, db);
@@ -407,7 +419,7 @@ export async function createInvoice(user: SessionUser, orderId: number, form: Fo
 
     const { items, total, discount } = readInvoicePrices(jobs, form);
     const payment = readPayment(form, total);
-    const now = Math.max(Date.now(), jobs[0].revision + 1);
+    const now = Math.max(Date.now(), order.updatedAt + 1);
     const revision = previous ? await db.value<number>("SELECT COUNT(*) FROM invoices WHERE order_id = ?", orderId) : 0;
     const invoiceId = `NOTA-${formatOrderNumber(orderId)}${revision ? "-R" + revision : ""}`;
     if (previous) {

@@ -8,6 +8,7 @@ import { formatRupiah, paymentMethods, PRODUCTION_STATUS } from "@/lib/order-val
 import { readInvoice, readNonnegativeInteger, readOrder, readProductTypes } from "@/lib/orders";
 import { saveCorrection } from "./actions";
 import { ProductFields } from "@/components/product-fields";
+import { PHOTO_KEY } from "@/lib/catalog";
 
 export const metadata: Metadata = { title: "Koreksi pesanan" };
 
@@ -39,18 +40,8 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
               {groups.get(job.sheetId)!.length > 1 && ` · Item ${groups.get(job.sheetId)!.indexOf(job) + 1}`}
             </h2>
             <input type="hidden" name={`${job.id}:revision`} value={job.updatedAt} />
-            <ProductFields key={job.updatedAt} job={job} products={products} />
-            <div className="mt-3 grid gap-3 sm:grid-cols-[10rem_1fr]">
-              <label className="grid gap-1.5 text-sm font-semibold">
-                Jumlah
-                <input name={`${job.id}:quantity`} type="number" min="1" step="1" required defaultValue={job.quantity} className="field-control" />
-              </label>
-              <label className="grid gap-1.5 text-sm font-semibold">
-                Catatan
-                <textarea key={job.notes} name={`${job.id}:notes`} className="field-control" rows={2} maxLength={1000} defaultValue={job.notes} />
-              </label>
-            </div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <ProductFields key={job.updatedAt} job={job} products={products} billing={billing ? { price: billing.prices.get(job.id) } : undefined} />
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
               <label className="grid gap-1.5 text-sm font-semibold">
                 Status produksi
                 <select name={`${job.id}:status`} aria-label="Status produksi" className="field-control" defaultValue={job.productionStatus}>
@@ -59,9 +50,8 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
                   ))}
                 </select>
               </label>
-              <TextField name={`${job.id}:designer`} label="Designer" value={job.designerUsername} max={48} />
+              <TextField name={`${job.id}:designer`} label={job.catalogKey === PHOTO_KEY ? "Foto" : "Designer"} value={job.designerUsername} max={48} />
               <TextField name={`${job.id}:operator`} label="Dicetak oleh" value={job.printedBy ?? ""} max={80} optional />
-              {billing && <MoneyField name={`${job.id}:price`} label="Harga satuan (Rp)" value={billing.prices.get(job.id)} />}
             </div>
           </fieldset>
         ))}

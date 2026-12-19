@@ -20,7 +20,7 @@ export function WorkSheetContent({ order, items, operator }: { order: Order; ite
       {items.map((job, index) => (
         <dl key={job.id} className="receipt-section">
           <ReceiptRow label={items.length > 1 ? `Item ${index + 1}` : "Jenis"}><strong>{job.product}{job.option && ` · ${job.option}`}</strong></ReceiptRow>
-          <ReceiptRow label="Jumlah">{job.quantity}</ReceiptRow>
+          <ReceiptRow label={job.specifications.photoPrints ? "Jumlah sesi" : "Jumlah"}>{job.quantity}</ReceiptRow>
           {jobSpecificationRows(job).map(({ label, value, sashSlot }, index) => {
             if (!sashSlot) return <ReceiptRow key={`${label}-${index}`} label={label}>{value}</ReceiptRow>;
             return (
@@ -34,7 +34,7 @@ export function WorkSheetContent({ order, items, operator }: { order: Order; ite
         </dl>
       ))}
       <dl className="receipt-section">
-        <ReceiptRow label={job.catalogKey === PHOTO_KEY ? "Fotografer" : "Designer"}>{job.designerUsername}</ReceiptRow>
+        <ReceiptRow label={job.catalogKey === PHOTO_KEY ? "Foto" : "Designer"}>{job.designerUsername}</ReceiptRow>
         <ReceiptRow label="Dicetak oleh">{operator ?? job.printedBy ?? "—"}</ReceiptRow>
       </dl>
       <div className="receipt-section receipt-qr-list">
