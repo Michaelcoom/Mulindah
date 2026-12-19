@@ -6,7 +6,7 @@ import type { SessionUser } from "@/lib/auth";
 import { ROLE_LABEL, SCAN_LABEL } from "@/lib/roles";
 
 export function WorkspaceHeader({ user, page = "dashboard", queueCursor, printQueueSize }: {
-  user: SessionUser; queueCursor?: number; printQueueSize?: number; page?: "dashboard" | "orders" | "scan" | "recap" | "admin" | "stock";
+  user: SessionUser; queueCursor?: number; printQueueSize?: number; page?: "dashboard" | "orders" | "scan" | "recap" | "admin" | "stock" | "photoSizes";
 }) {
   const linkClass = "rounded-lg px-3 py-2 text-sm font-semibold text-muted hover:text-accent aria-[current=page]:bg-surface aria-[current=page]:text-accent";
 
@@ -31,10 +31,11 @@ export function WorkspaceHeader({ user, page = "dashboard", queueCursor, printQu
             <Link href="/rekap" aria-current={page === "recap" ? "page" : undefined} className={linkClass}>Rekap transaksi</Link>
           )}
           {user.role === "admin" && (
-            <Link href="/stok" aria-current={page === "stock" ? "page" : undefined} className={linkClass}>Stok</Link>
-          )}
-          {user.role === "admin" && (
-            <Link href="/admin" aria-current={page === "admin" ? "page" : undefined} className={linkClass}>Admin</Link>
+            <>
+              <Link href="/stok" aria-current={page === "stock" ? "page" : undefined} className={linkClass}>Stok</Link>
+              <Link href="/ukuran-foto" aria-current={page === "photoSizes" ? "page" : undefined} className={linkClass}>Ukuran foto</Link>
+              <Link href="/admin" aria-current={page === "admin" ? "page" : undefined} className={linkClass}>Admin</Link>
+            </>
           )}
         </nav>
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-4">

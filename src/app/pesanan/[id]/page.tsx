@@ -118,7 +118,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                         </div>
                       </div>
                       <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                        <div><dt className="text-muted">{job.specifications.photoPrints ? "Jumlah sesi" : "Jumlah"}</dt><dd className="mt-0.5 font-semibold">{job.quantity}</dd></div>
+                        <div><dt className="text-muted">{job.specifications.values?.category === "Foto" ? "Jumlah sesi" : "Jumlah"}</dt><dd className="mt-0.5 font-semibold">{job.quantity}</dd></div>
                         <div><dt className="text-muted">{job.catalogKey === PHOTO_KEY ? "Foto" : "Designer"}</dt><dd className="mt-0.5 font-semibold wrap-anywhere">{job.designerUsername}</dd></div>
                         <div><dt className="text-muted">Dicetak oleh</dt><dd className="mt-0.5 font-semibold wrap-anywhere">{job.printedBy ?? "—"}</dd></div>
                         {jobSpecificationRows(job).map(({ label, value }, index) => (

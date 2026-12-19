@@ -9,7 +9,7 @@ export async function updateSize(service: SizeService, id: number | null, form: 
   await requireRole("admin");
   const result = await savePhotoSize(service, id, form);
   if ("message" in result) {
-    revalidatePath("/admin/ukuran-foto");
+    revalidatePath("/ukuran-foto");
     revalidatePath("/pesanan/baru");
     revalidatePath("/pesanan/[id]", "page");
     revalidatePath("/pesanan/[id]/edit", "page");

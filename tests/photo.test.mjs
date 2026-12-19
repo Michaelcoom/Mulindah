@@ -27,7 +27,7 @@ test("Foto has its own services, sizes and per-unit rates", async () => {
   const sizes = await readPhotoSizes();
   assert.equal(ROLE_LABEL.photographer, "Foto");
   const edits = { "Ganti Warna Latar": 5000, Tulisan: 10000, "Ganti Latar": 15000,
-    "Gabung (stitch)": 20000, "Jas/Baju": 25000, "Background/Full Latar": 25000 };
+    "Gabung (stitch)": 20000, "Jas/Baju": 25000, "Background/Full Latar": 25000, Scan: 5000 };
   for (const [service, price] of Object.entries(edits)) assert.equal(quotePhoto(sizes, { category: "Edit", service }).unitPrice, price);
   assert.equal(quotePhoto(sizes, { category: "Foto", service: "Foto Gaya", people: "5" }).unitPrice, 50000);
   assert.equal(quotePhoto(sizes, { category: "Foto", service: "Foto Group" }).unitPrice, 100000);
@@ -45,6 +45,39 @@ test("Foto has its own services, sizes and per-unit rates", async () => {
   };
   for (const [service, prices] of Object.entries(rates)) {
     for (const [size, price] of Object.entries(prices)) assert.equal(quotePhoto(sizes, { category: "Cetak Foto", service, size }).unitPrice, price);
+  }
+});
+
+test("Scan costs Rp5,000 and each Gaya or Group session includes one free 4R regardless of people", async () => {
+  const gaya = { category: "Foto", service: "Foto Gaya", people: "5" };
+  const group = { category: "Foto", service: "Foto Group" };
+  const id = await create([line({ category: "Edit", service: "Scan" }, 2), line(gaya, 2), line(group),
+    line({ ...gaya, copies4R: "3" }), line({ ...group, copies4R: "2" }, 2),
+    line({ category: "Cetak Foto", service: "Ukuran R", size: "4R" })]);
+  const { order, jobs } = await readOrder(id, undefined, true);
+  assert.deepEqual(jobs.map((job) => job.defaultPrice), [5000, 50000, 100000, 58000, 104000, 4000]);
+  for (const job of jobs.slice(1, 3)) {
+    assert.equal(job.specifications.values.copies4R, "1");
+    assert.deepEqual(job.specifications.details.at(-1), { label: "Cetakan per sesi", value: "1 lembar 4R gratis" });
+  }
+  assert.equal(jobs[3].specifications.details.at(-1).value, "3 lembar 4R (1 gratis + 2 tambahan)");
+  const form = new FormData();
+  form.set("orderRevision", order.updatedAt);
+  form.set("paymentStatus", "belum_bayar");
+  for (const job of jobs) form.set(`standard:${job.id}`, job.defaultPrice);
+  await createInvoice(kasir, id, form);
+  assert.equal((await readInvoice(id)).invoice.total, 480000);
+});
+
+test("Only paid 4R extras depend on the regular 4R catalog rate", async () => {
+  const group = { category: "Foto", service: "Foto Group" };
+  const sizes = [{ service: "Canvas", name: "4R", unitPrice: 50000 }];
+  assert.equal(quotePhoto(sizes, group).unitPrice, 100000);
+  assert.equal(quotePhoto(sizes, { ...group, copies4R: "2" }), null);
+  sizes.push({ service: "Ukuran R", name: "4R", unitPrice: 5500 });
+  assert.equal(quotePhoto(sizes, { ...group, copies4R: "3" }).unitPrice, 111000);
+  for (const copies4R of ["0", "-2", "1.5", "", true, "9999999999999999"]) {
+    await assert.rejects(create([line({ ...group, copies4R })]), /foto/i);
   }
 });
 

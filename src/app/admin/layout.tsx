@@ -12,7 +12,6 @@ export default async function AdminLayout({ children }: { children: ReactNode })
         <nav aria-label="Pengaturan admin" className="mb-5 flex flex-wrap gap-2">
           <Link href="/admin/pengguna" className="action-secondary">Pengguna</Link>
           <Link href="/admin/jenis" className="action-secondary">Jenis dan subjenis</Link>
-          <Link href="/admin/ukuran-foto" className="action-secondary">Ukuran foto</Link>
           <Link href="/admin/riwayat" className="action-secondary">Riwayat</Link>
         </nav>
         {children}

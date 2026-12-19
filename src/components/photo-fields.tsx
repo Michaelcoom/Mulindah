@@ -3,7 +3,7 @@
 import { useId } from "react";
 import type { CatalogValues, PhotoPrint } from "@/lib/catalog";
 import { formatRupiah } from "@/lib/order-values";
-import { EDIT_PRICES, INCLUDED_PRINTS, PAS_PRICES, PRINT_PRICES, quotePhoto, SESSION_PRICES, type PhotoSize } from "@/lib/photo";
+import { EDIT_PRICES, INCLUDED_PRINTS, PAS_PRICES, PRINT_PRICES, print4RPrice, quotePhoto, SESSION_PRICES, type PhotoSize } from "@/lib/photo";
 
 type Choice = { label: string; price?: number; hint?: string };
 
@@ -55,6 +55,8 @@ export function PhotoFields({ sizes, values, photoPrints = [], quantity, onChang
   const session = category === "Foto";
   const printing = category === "Cetak Foto";
   const pas = session && service === "Pas Foto";
+  const includes4R = session && (service === "Foto Gaya" || service === "Foto Group");
+  const rate4R = print4RPrice(sizes);
   const smallPrint = printing && service === "Pas Foto";
   const quote = quotePhoto(sizes, values, photoPrints);
   const total = quote && /^\d+$/.test(quantity) ? quote.unitPrice * Number(quantity) : null;
@@ -77,8 +79,8 @@ export function PhotoFields({ sizes, values, photoPrints = [], quantity, onChang
       {category === "Edit" && <Choices title="Jenis edit" choices={priced(EDIT_PRICES)} value={service} select={selectService} />}
       {session && <Choices title="Jenis foto" choices={[
         { label: "Pas Foto", hint: `${INCLUDED_PRINTS} cetakan gratis` },
-        { label: "Foto Gaya", hint: "Maks. 5 orang", price: SESSION_PRICES["Foto Gaya"] },
-        { label: "Foto Group", price: SESSION_PRICES["Foto Group"] },
+        { label: "Foto Gaya", hint: "Maks. 5 orang · Gratis 1 cetak 4R", price: SESSION_PRICES["Foto Gaya"] },
+        { label: "Foto Group", hint: "Gratis 1 cetak 4R", price: SESSION_PRICES["Foto Group"] },
       ]} value={service} select={selectService} />}
       {printing && <Choices title="Jenis cetak" choices={[{ label: "Pas Foto" }, { label: "Ukuran R" }, { label: "Canvas" }]}
         value={service} select={selectService} />}
@@ -110,7 +112,7 @@ export function PhotoFields({ sizes, values, photoPrints = [], quantity, onChang
             onClick={() => onChange(values, [...photoPrints, { size: "", count: "1" }], "1")}>Tambah ukuran</button>}
         </div>
       </div>}
-      {service && !pas && <div className="grid gap-3 sm:grid-cols-2">
+      {service && !pas && <div className={`grid gap-3 sm:grid-cols-2 ${service === "Foto Gaya" && rate4R != null ? "lg:grid-cols-3" : ""}`}>
         {printing && <SizeSelect choices={choices}
           value={size} select={(next) => onChange({ ...values, size: next }, undefined, quantity)} />}
         {service === "Foto Gaya" && <label className="grid gap-1.5 font-semibold">Jumlah orang
@@ -121,7 +123,12 @@ export function PhotoFields({ sizes, values, photoPrints = [], quantity, onChang
           <input className="field-control" type="number" inputMode="numeric" min="1" step="1" required value={quantity}
             onChange={(event) => onChange(values, undefined, event.target.value)} />
         </label>
+        {includes4R && rate4R != null && <label className="grid gap-1.5 font-semibold">Jumlah cetak 4R per sesi
+          <input className="field-control" type="number" inputMode="numeric" min="1" step="1" required value={String(values.copies4R ?? "1")}
+            onChange={(event) => onChange({ ...values, copies4R: event.target.value }, undefined, quantity)} />
+        </label>}
       </div>}
+      {includes4R && <p className="text-muted">Termasuk 1 lembar 4R gratis per sesi.{rate4R != null && ` Tambahan ${formatRupiah(rate4R)}/lembar.`}</p>}
       {quote && total !== null && Number.isSafeInteger(total) && Number(quantity) > 0 &&
         <div aria-live="polite" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2 tabular-nums">
           <span>{breakdown ? `${breakdown.copies} lembar · ${formatRupiah(breakdown.base)}${breakdown.extra ? ` + ${breakdown.extra} × ${formatRupiah(breakdown.rate)}` : ""}`

@@ -2,7 +2,7 @@ import type { CatalogValues, JobSpecifications, PhotoPrint } from "@/lib/catalog
 
 export const EDIT_PRICES = {
   "Ganti Warna Latar": 5000, Tulisan: 10000, "Ganti Latar": 15000,
-  "Gabung (stitch)": 20000, "Jas/Baju": 25000, "Background/Full Latar": 25000,
+  "Gabung (stitch)": 20000, "Jas/Baju": 25000, "Background/Full Latar": 25000, Scan: 5000,
 };
 export const SESSION_PRICES = { "Foto Gaya": 50000, "Foto Group": 100000 };
 export const PAS_PRICES = { Express: 45000, Reguler: 30000 };
@@ -12,11 +12,16 @@ export const SIZE_SERVICES = ["Ukuran R", "Canvas", "Pas Foto"] as const;
 export type SizeService = (typeof SIZE_SERVICES)[number];
 export type PhotoSize = { id: number; service: SizeService; name: string; unitPrice: number | null; active: 0 | 1 };
 
+export function print4RPrice(sizes: PhotoSize[]) {
+  return sizes.find((entry) => entry.service === "Ukuran R" && entry.name === "4R")?.unitPrice;
+}
+
 // An existing line can keep a retired size through an unrelated revision.
 export function selectableSizes(sizes: PhotoSize[], previous?: JobSpecifications) {
   return sizes.filter(({ active, service, name }) => {
     if (active) return true;
     const values = previous?.values;
+    if (service === "Ukuran R" && name === "4R" && values?.category === "Foto" && Number(values.copies4R) > 1) return true;
     if (values?.service !== service) return false;
     if (values.category === "Cetak Foto") return values.size === name;
     return previous?.photoPrints?.some((row) => row.size === name);
@@ -58,7 +63,19 @@ export function quotePhoto(sizes: PhotoSize[], input: Record<string, unknown>, p
         if (typeof people !== "string" || !/^[1-5]$/.test(people)) return null;
         add("people", "Jumlah orang", people);
       }
-      return { unitPrice: SESSION_PRICES[service], specifications };
+      // Older SKs have no print count. The first 4R is always part of the session.
+      const { copies4R = "1" } = input;
+      if (typeof copies4R !== "string" || !/^\d+$/.test(copies4R)) return null;
+      const copies = Number(copies4R);
+      if (!Number.isSafeInteger(copies) || copies < 1) return null;
+      const extra = copies - 1;
+      const rate = print4RPrice(sizes);
+      if (extra && rate == null) return null;
+      const unitPrice = SESSION_PRICES[service] + extra * (rate ?? 0);
+      if (!Number.isSafeInteger(unitPrice)) return null;
+      values.copies4R = String(copies);
+      details.push({ label: "Cetakan per sesi", value: extra ? `${copies} lembar 4R (1 gratis + ${extra} tambahan)` : "1 lembar 4R gratis" });
+      return { unitPrice, specifications };
     }
 
     if (service !== "Pas Foto" || (speed !== "Express" && speed !== "Reguler")) return null;

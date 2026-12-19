@@ -215,7 +215,7 @@ export function readJobSpecifications(product: ProductType, raw: unknown, quanti
   const inputs = objectValue(submitted.values);
   if (catalogKey === PHOTO_KEY) {
     const quote = quotePhoto(selectableSizes(product.photoSizes ?? [], previous), inputs, submitted.photoPrints);
-    if (!quote) throw new OrderInputError(inputs.service === "Foto Gaya"
+    if (!quote) throw new OrderInputError(inputs.service === "Foto Gaya" && !/^[1-5]$/.test(String(inputs.people))
       ? "Foto Gaya hanya untuk 1–5 orang." : "Periksa layanan foto, ukuran, dan jumlah cetak.");
     if (quote.specifications.photoPrints && quantity !== 1) throw new OrderInputError("Gunakan satu item per sesi Pas Foto.");
     if (!Number.isSafeInteger(quote.unitPrice * quantity)) throw new OrderInputError("Jumlah foto terlalu besar.");

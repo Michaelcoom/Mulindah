@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { AdminForm } from "@/components/admin-form";
 import { RupiahInput } from "@/components/rupiah-input";
 import { StatusBadge } from "@/components/status-badge";
@@ -18,8 +17,7 @@ export default async function CatalogPage() {
       <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Jenis dan subjenis</h1>
       <p className="mt-2 text-sm text-muted">
         Harga satuan otomatis terisi di nota baru. Urutan prioritas harga adalah varian stok, subjenis, stok umum, lalu jenis.
-        Kosongkan harga jika ingin Kasir mengisinya sendiri. Kelola ukuran dan harga cetak foto di{" "}
-        <Link className="font-semibold text-accent underline" href="/admin/ukuran-foto">Ukuran foto</Link>.
+        Kosongkan harga jika ingin Kasir mengisinya sendiri. Untuk mengatur harga cetak foto, pilih Ukuran foto di sebelah Stok.
       </p>
       <section aria-labelledby="new-type" className="panel mt-5 p-4 sm:p-5">
         <h2 id="new-type" className="mb-4 text-xl font-bold">Tambah jenis</h2>
