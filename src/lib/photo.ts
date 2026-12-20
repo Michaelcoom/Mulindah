@@ -16,12 +16,20 @@ export function print4RPrice(sizes: PhotoSize[]) {
   return sizes.find((entry) => entry.service === "Ukuran R" && entry.name === "4R")?.unitPrice;
 }
 
+// The included 4R and any extra copies of it have their own quantity field.
+export function extraSessionSizes(sizes: PhotoSize[]) {
+  return sizes.filter((entry) => entry.service === "Ukuran R" && entry.name !== "4R");
+}
+
 // An existing line can keep a retired size through an unrelated revision.
 export function selectableSizes(sizes: PhotoSize[], previous?: JobSpecifications) {
   return sizes.filter(({ active, service, name }) => {
     if (active) return true;
     const values = previous?.values;
-    if (service === "Ukuran R" && name === "4R" && values?.category === "Foto" && Number(values.copies4R) > 1) return true;
+    if (service === "Ukuran R" && values?.category === "Foto" &&
+        (values.service === "Foto Gaya" || values.service === "Foto Group")) {
+      return name === "4R" ? Number(values.copies4R) > 1 : previous?.photoPrints?.some((row) => row.size === name);
+    }
     if (values?.service !== service) return false;
     if (values.category === "Cetak Foto" && values.size === name) return true;
     return previous?.photoPrints?.some((row) => row.size === name);
@@ -103,10 +111,17 @@ export function quotePhoto(sizes: PhotoSize[], input: Record<string, unknown>, p
       const extra = copies - 1;
       const rate = print4RPrice(sizes);
       if (extra && rate == null) return null;
-      const unitPrice = SESSION_PRICES[service] + extra * (rate ?? 0);
-      if (!Number.isSafeInteger(unitPrice)) return null;
+      let unitPrice = SESSION_PRICES[service] + extra * (rate ?? 0);
       values.copies4R = String(copies);
       details.push({ label: "Cetakan per sesi", value: extra ? `${copies} lembar 4R (1 gratis + ${extra} tambahan)` : "1 lembar 4R gratis" });
+      if (prints !== undefined) {
+        const selection = readPrintRows(extraSessionSizes(sizes), "Ukuran R", prints);
+        if (!selection) return null;
+        specifications.photoPrints = selection.rows;
+        details.push({ label: "Ukuran tambahan per sesi", value: selection.description });
+        unitPrice += selection.subtotal;
+      }
+      if (!Number.isSafeInteger(unitPrice)) return null;
       return { unitPrice, specifications };
     }
 

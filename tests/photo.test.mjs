@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { db } from "./shop-db.mjs";
 
-const { quotePhoto } = await import("../src/lib/photo.ts");
+const { quotePhoto, selectableSizes } = await import("../src/lib/photo.ts");
 const { createInvoice, createOrder, readOrder, readInvoice, readOrderProducts } = await import("../src/lib/orders.ts");
 const { readPhotoSizes, savePhotoSize } = await import("../src/lib/photo-sizes.ts");
 const { canReviseJob, correctInvoicePrices, correctOrder, reviseJob } = await import("../src/lib/order-corrections.ts");
@@ -69,6 +69,37 @@ test("Scan costs Rp5,000 and each Gaya or Group session includes one free 4R reg
   for (const job of jobs) form.set(`standard:${job.id}`, job.defaultPrice);
   await createInvoice(kasir, id, form);
   assert.equal((await readInvoice(id)).invoice.total, 480000);
+});
+
+test("Gaya and Group charge additional R sizes per session alongside the included 4R", async () => {
+  const prints = [{ size: "3R", count: "2" }, { size: "10R", count: "1" }];
+  const id = await create([
+    line({ category: "Foto", service: "Foto Gaya", people: "5", copies4R: "3" }, 2, prints),
+    line({ category: "Foto", service: "Foto Group" }, 3, [{ size: "16R", count: "1" }]),
+  ]);
+  const { order, jobs } = await readOrder(id, undefined, true);
+  assert.deepEqual(jobs.map((job) => [job.quantity, job.defaultPrice]), [[2, 82000], [3, 225000]]);
+  assert.deepEqual(jobs[0].specifications.photoPrints, prints);
+  assert.deepEqual(jobs[0].specifications.details.at(-1), { label: "Ukuran tambahan per sesi", value: "3R × 2, 10R × 1" });
+  assert.equal(jobs[1].specifications.values.copies4R, "1");
+  const form = new FormData();
+  form.set("orderRevision", order.updatedAt);
+  form.set("paymentStatus", "belum_bayar");
+  for (const job of jobs) form.set(`standard:${job.id}`, job.defaultPrice);
+  await createInvoice(kasir, id, form);
+  assert.equal((await readInvoice(id)).invoice.total, 839000);
+
+  const retired = (await readPhotoSizes()).map((size) => ({ ...size, active: 0 }));
+  assert.deepEqual(selectableSizes(retired, jobs[1].specifications).map(({ service, name }) => [service, name]),
+    [["Ukuran R", "16R"]]);
+});
+
+test("Extra session sizes reject duplicate, invalid and separately counted 4R prints", async () => {
+  const row = { size: "3R", count: "1" };
+  for (const prints of [[row, row], [{ ...row, size: "4R" }], [{ ...row, size: "3x4" }],
+    [{ ...row, count: "0" }], [{ ...row, count: "1.5" }], [{ ...row, count: "9007199254740991" }]]) {
+    await assert.rejects(create([line({ category: "Foto", service: "Foto Group" }, 1, prints)]), /foto/i);
+  }
 });
 
 test("Only paid 4R extras depend on the regular 4R catalog rate", async () => {

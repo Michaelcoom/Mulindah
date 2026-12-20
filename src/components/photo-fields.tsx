@@ -3,7 +3,7 @@
 import { useId } from "react";
 import type { CatalogValues, PhotoPrint } from "@/lib/catalog";
 import { formatRupiah } from "@/lib/order-values";
-import { EDIT_PRICES, INCLUDED_PRINTS, invoiceQuantity, PAS_PRICES, PRINT_PRICES, print4RPrice, quotePhoto, SESSION_PRICES, type PhotoSize } from "@/lib/photo";
+import { EDIT_PRICES, extraSessionSizes, INCLUDED_PRINTS, invoiceQuantity, PAS_PRICES, PRINT_PRICES, print4RPrice, quotePhoto, SESSION_PRICES, type PhotoSize } from "@/lib/photo";
 
 type Choice = { label: string; price?: number; hint?: string };
 
@@ -70,19 +70,20 @@ export function PhotoFields({ sizes, values, photoPrints, quantity, onChange }: 
   const includes4R = session && (service === "Foto Gaya" || service === "Foto Group");
   const rate4R = print4RPrice(sizes);
   const smallPrint = printing && service === "Pas Foto";
-  const rows = photoPrints ?? [{ size: String(size ?? ""), count: quantity }];
+  const rows = photoPrints ?? (includes4R ? [] : [{ size: String(size ?? ""), count: quantity }]);
   const quote = quotePhoto(sizes, values, photoPrints);
   const total = quote && /^\d+$/.test(quantity)
     ? quote.unitPrice * invoiceQuantity({ specifications: quote.specifications, quantity: Number(quantity) }) : null;
   const breakdown = quote?.session;
   const rate = speed === "Express" || speed === "Reguler" ? PRINT_PRICES[speed] : null;
-  const choices = sizes.filter((entry) => entry.service === service)
+  const choices = (includes4R ? extraSessionSizes(sizes) : sizes.filter((entry) => entry.service === service))
     .map(({ name, unitPrice }) => ({ label: name, price: unitPrice ?? undefined }));
   function selectService(next: string) {
     const prints = session && next === "Pas Foto" ? [{ size: "", count: String(INCLUDED_PRINTS) }] : undefined;
     onChange({ category, service: next, ...(next === "Foto Gaya" ? { people: "1" } : {}) }, prints, "1");
   }
   function changeRows(next: PhotoPrint[]) {
+    if (includes4R) return onChange(values, next.length ? next : undefined, quantity);
     if (pas) return onChange(values, next, "1");
     // Keep single-size SKs in their original per-print format.
     if (next.length === 1) return onChange({ ...values, size: next[0].size }, undefined, next[0].count);
@@ -111,7 +112,23 @@ export function PhotoFields({ sizes, values, photoPrints, quantity, onChange }: 
       {(pas || printing) && service && !choices.length && <p role="alert" className="form-error">
         Belum ada ukuran aktif untuk layanan ini. Hubungi Admin.
       </p>}
-      {(pas || (printing && service)) && <div className="grid gap-2">
+      {service && !pas && !printing && <div className={`grid gap-3 sm:grid-cols-2 ${service === "Foto Gaya" && rate4R != null ? "lg:grid-cols-3" : ""}`}>
+        {service === "Foto Gaya" && <label className="grid gap-1.5 font-semibold">Jumlah orang
+          <input className="field-control" type="number" inputMode="numeric" min="1" max="5" required value={String(values.people)}
+            onChange={(event) => onChange({ ...values, people: event.target.value }, photoPrints, quantity)} />
+        </label>}
+        <label className="grid gap-1.5 font-semibold">{session ? "Jumlah sesi" : "Jumlah"}
+          <input className="field-control" type="number" inputMode="numeric" min="1" step="1" required value={quantity}
+            onChange={(event) => onChange(values, photoPrints, event.target.value)} />
+        </label>
+        {includes4R && rate4R != null && <label className="grid gap-1.5 font-semibold">Jumlah cetak 4R per sesi
+          <input className="field-control" type="number" inputMode="numeric" min="1" step="1" required value={String(values.copies4R ?? "1")}
+            onChange={(event) => onChange({ ...values, copies4R: event.target.value }, photoPrints, quantity)} />
+        </label>}
+      </div>}
+      {includes4R && <p className="text-muted">Termasuk 1 lembar 4R gratis per sesi.{rate4R != null && ` Tambahan 4R ${formatRupiah(rate4R)}/lembar.`}</p>}
+      {(pas || (printing && service) || (includes4R && choices.length > 0)) && <div className="grid gap-2">
+        {includes4R && rows.length > 0 && <p className="font-semibold">Cetakan tambahan per sesi</p>}
         {rows.map((row, index) => (
           <div key={index} className="flex flex-wrap items-end gap-2">
             <div className="min-w-0 flex-1">
@@ -122,11 +139,11 @@ export function PhotoFields({ sizes, values, photoPrints, quantity, onChange }: 
               <input className="field-control" type="number" inputMode="numeric" min="1" step="1" required value={row.count}
                 onChange={(event) => changeRow(index, { count: event.target.value })} />
             </label>
-            {rows.length > 1 && <button type="button" className="action-secondary min-w-11 px-2 sm:px-3"
+            {(includes4R || rows.length > 1) && <button type="button" className="action-secondary min-w-11 px-2 sm:px-3"
               aria-label={`Hapus ukuran ${row.size || index + 1}`} onClick={() => changeRows(rows.filter((_, i) => i !== index))}>
               <span className="text-xl sm:hidden" aria-hidden="true">×</span><span className="hidden sm:inline">Hapus</span>
             </button>}
-            {rows.length > 1 && <PrintSubtotal price={choices.find(({ label }) => label === row.size)?.price} count={row.count} />}
+            {(includes4R || rows.length > 1) && <PrintSubtotal price={choices.find(({ label }) => label === row.size)?.price} count={row.count} />}
           </div>
         ))}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -135,21 +152,6 @@ export function PhotoFields({ sizes, values, photoPrints, quantity, onChange }: 
             onClick={() => changeRows([...rows, { size: "", count: "1" }])}>Tambah ukuran</button>}
         </div>
       </div>}
-      {service && !pas && !printing && <div className={`grid gap-3 sm:grid-cols-2 ${service === "Foto Gaya" && rate4R != null ? "lg:grid-cols-3" : ""}`}>
-        {service === "Foto Gaya" && <label className="grid gap-1.5 font-semibold">Jumlah orang
-          <input className="field-control" type="number" inputMode="numeric" min="1" max="5" required value={String(values.people)}
-            onChange={(event) => onChange({ ...values, people: event.target.value }, undefined, quantity)} />
-        </label>}
-        <label className="grid gap-1.5 font-semibold">{session ? "Jumlah sesi" : "Jumlah"}
-          <input className="field-control" type="number" inputMode="numeric" min="1" step="1" required value={quantity}
-            onChange={(event) => onChange(values, undefined, event.target.value)} />
-        </label>
-        {includes4R && rate4R != null && <label className="grid gap-1.5 font-semibold">Jumlah cetak 4R per sesi
-          <input className="field-control" type="number" inputMode="numeric" min="1" step="1" required value={String(values.copies4R ?? "1")}
-            onChange={(event) => onChange({ ...values, copies4R: event.target.value }, undefined, quantity)} />
-        </label>}
-      </div>}
-      {includes4R && <p className="text-muted">Termasuk 1 lembar 4R gratis per sesi.{rate4R != null && ` Tambahan ${formatRupiah(rate4R)}/lembar.`}</p>}
       {quote && total !== null && Number.isSafeInteger(total) && Number(quantity) > 0 &&
         <div aria-live="polite" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2 tabular-nums">
           <span>{breakdown ? `${breakdown.copies} lembar · ${formatRupiah(breakdown.base)}${breakdown.extra ? ` + ${breakdown.extra} × ${formatRupiah(breakdown.rate)}` : ""}`
