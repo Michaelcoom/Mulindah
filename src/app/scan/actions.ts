@@ -22,26 +22,28 @@ function rejection(message: string, id?: string): ScanResult {
 
 const retryDeletion = "Penghapusan file belum selesai. Pindai SK ini lagi untuk mencoba ulang.";
 
-async function markReady(user: SessionUser, id: string, revision?: number): Promise<ScanResult> {
+async function finishProduction(user: SessionUser, id: string, revision?: number): Promise<ScanResult> {
   try {
     const result = await finishSheet(user, id, revision);
-    revalidatePath("/stok");
-    revalidatePath("/stok/riwayat");
+    if (user.role === "pickup") {
+      revalidatePath("/stok");
+      revalidatePath("/stok/riwayat");
+    }
     revalidatePath("/dashboard/[role]", "page");
     revalidatePath("/pesanan");
     revalidatePath(`/pesanan/${result.orderId}`);
     revalidatePath("/sk/[id]/cetak", "page");
-    return { status: "success", title: "Sudah bisa diambil", ...result };
+    return { status: "success", title: user.role === "pickup" ? "Sudah bisa diambil" : "Selesai cetak", ...result };
   } catch (error) {
     if (error instanceof OrderInputError) return rejection(error.message, id);
     throw error;
   }
 }
 
-export async function markPhotoReady(id: string, revision: number) {
+export async function finishPhotoPrint(id: string, revision: number) {
   const user = await requireRole("photographer");
   if (typeof id !== "string" || !isJobId(id) || !Number.isSafeInteger(revision)) return { error: "SK tidak valid." };
-  const result = await markReady(user, id, revision);
+  const result = await finishProduction(user, id, revision);
   return { error: result.status === "error" ? result.message : null };
 }
 
@@ -51,7 +53,7 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
   const byInvoice = isInvoiceId(id);
   if (forPrint && byInvoice) return rejection("Pindai QR surat kerja untuk menandai satu jenis selesai.", id);
   if (!byInvoice && !isJobId(id)) return rejection(forPrint ? "Masukkan SKid yang diawali SK-." : "Masukkan nomor nota atau SKid.");
-  if (forPrint) return markReady(user, id);
+  if (forPrint) return finishProduction(user, id);
   const db = await getDatabase();
   let jobIds: string[] = [];
   const result = await db.transaction(async (db): Promise<ScanResult | "picked-up"> => {
@@ -67,6 +69,9 @@ async function applyTransition(user: SessionUser, rawCode: string, overrideReaso
     const job = active[0];
 
     const context = { id, customerName: job.customerName, orderId: job.orderId };
+    if (active.some((item) => item.status === "selesai_cetak")) {
+      return rejection("SK sudah selesai dicetak. Pindai SK di Pick-Up terlebih dahulu.", id);
+    }
     if (active.some((item) => item.status !== "selesai")) {
       return rejection(byInvoice ? "Belum semua SK siap diambil. Pindai SK jika hanya mengambil sebagian." : "SK belum selesai dicetak.", id);
     }

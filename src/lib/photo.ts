@@ -23,7 +23,7 @@ export function selectableSizes(sizes: PhotoSize[], previous?: JobSpecifications
     const values = previous?.values;
     if (service === "Ukuran R" && name === "4R" && values?.category === "Foto" && Number(values.copies4R) > 1) return true;
     if (values?.service !== service) return false;
-    if (values.category === "Cetak Foto") return values.size === name;
+    if (values.category === "Cetak Foto" && values.size === name) return true;
     return previous?.photoPrints?.some((row) => row.size === name);
   });
 }
@@ -36,7 +36,39 @@ type PhotoQuote = {
   unitPrice: number;
   specifications: JobSpecifications;
   session?: { copies: number; extra: number; base: number; rate: number };
+  printCopies?: number;
 };
+
+// Mixed R and Canvas sizes have different rates. Bill the combined price once,
+// keeping the physical print count on the job for the SK and inventory.
+export function hasCombinedPrice({ values, photoPrints }: JobSpecifications) {
+  return values?.category === "Cetak Foto" && values.service !== "Pas Foto" && (photoPrints?.length ?? 0) > 1;
+}
+
+export function invoiceQuantity({ specifications, quantity }: { specifications: JobSpecifications; quantity: number }) {
+  return hasCombinedPrice(specifications) ? 1 : quantity;
+}
+
+function readPrintRows(sizes: PhotoSize[], service: SizeService, prints: unknown) {
+  const available = new Map(sizes.filter((entry) => entry.service === service).map((entry) => [entry.name, entry.unitPrice]));
+  if (!Array.isArray(prints) || !prints.length || prints.length > available.size) return null;
+  const rows: PhotoPrint[] = [];
+  let copies = 0;
+  let subtotal = 0;
+  for (const row of prints) {
+    if (!row || typeof row.count !== "string" || !/^\d+$/.test(row.count)) return null;
+    const count = Number(row.count);
+    const price = available.get(row.size);
+    if (count < 1 || price === undefined || (service !== "Pas Foto" && price === null)) return null;
+    available.delete(row.size);
+    copies += count;
+    subtotal += count * (price ?? 0);
+    rows.push({ size: row.size, count: String(count) });
+  }
+  if (!Number.isSafeInteger(copies) || !Number.isSafeInteger(subtotal)) return null;
+  const description = rows.map((row) => `${row.size} × ${row.count}`).join(", ");
+  return { rows, copies, subtotal, description };
+}
 
 // Only the selected branch is saved. Prices and receipt details are always derived from the choices.
 export function quotePhoto(sizes: PhotoSize[], input: Record<string, unknown>, prints?: unknown): PhotoQuote | null {
@@ -79,39 +111,41 @@ export function quotePhoto(sizes: PhotoSize[], input: Record<string, unknown>, p
     }
 
     if (service !== "Pas Foto" || (speed !== "Express" && speed !== "Reguler")) return null;
-    const smallSizes = sizes.filter((entry) => entry.service === "Pas Foto").map((entry) => entry.name);
-    if (!Array.isArray(prints) || !prints.length || prints.length > smallSizes.length) return null;
-    const rows: PhotoPrint[] = [];
-    let total = 0;
-    for (const row of prints) {
-      if (!row || !smallSizes.includes(row.size) || rows.some((item) => item.size === row.size) ||
-          typeof row.count !== "string" || !/^\d+$/.test(row.count) || Number(row.count) < 1) return null;
-      total += Number(row.count);
-      rows.push({ size: row.size, count: String(Number(row.count)) });
-    }
+    const selection = readPrintRows(sizes, service, prints);
+    if (!selection) return null;
+    const { rows, copies: total, description } = selection;
     const extra = Math.max(0, total - INCLUDED_PRINTS);
     const unitPrice = PAS_PRICES[speed] + extra * PRINT_PRICES[speed];
     if (!Number.isSafeInteger(unitPrice)) return null;
     add("service", "Sesi", service);
     add("speed", "Layanan", speed);
     specifications.photoPrints = rows;
-    details.push({ label: "Ukuran", value: rows.map((row) => `${row.size} × ${row.count}`).join(", ") });
+    details.push({ label: "Ukuran", value: description });
     details.push({ label: "Cetakan", value: `${total} lembar (${total - extra} gratis${extra ? ` + ${extra} tambahan` : ""})` });
     return { unitPrice, specifications, session: { copies: total, extra, base: PAS_PRICES[speed], rate: PRINT_PRICES[speed] } };
   }
 
   if (category === "Cetak Foto") {
-    const selected = sizes.find((entry) => entry.service === service && entry.name === size);
-    if (!selected) return null;
+    if (service !== "Pas Foto" && service !== "Ukuran R" && service !== "Canvas") return null;
     values.category = category;
-    add("service", "Cetak Foto", selected.service);
-    let unitPrice = selected.unitPrice;
-    if (selected.service === "Pas Foto") {
+    add("service", "Cetak Foto", service);
+    let rate: number | undefined;
+    if (service === "Pas Foto") {
       if (speed !== "Express" && speed !== "Reguler") return null;
       add("speed", "Layanan", speed);
-      unitPrice = PRINT_PRICES[speed];
+      rate = PRINT_PRICES[speed];
     }
+    if (prints !== undefined) {
+      const selection = readPrintRows(sizes, service, prints);
+      if (!selection || selection.rows.length < 2 || size !== undefined) return null;
+      specifications.photoPrints = selection.rows;
+      details.push({ label: "Ukuran", value: selection.description });
+      return { unitPrice: rate ?? selection.subtotal, specifications, printCopies: selection.copies };
+    }
+    const selected = sizes.find((entry) => entry.service === service && entry.name === size);
+    if (!selected) return null;
     add("size", "Ukuran", selected.name);
+    const unitPrice = rate ?? selected.unitPrice;
     return unitPrice === null ? null : { unitPrice, specifications };
   }
   return null;

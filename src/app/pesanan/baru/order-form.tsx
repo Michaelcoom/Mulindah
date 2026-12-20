@@ -9,7 +9,7 @@ import { blankPrintSizes, CatalogFields, SablonSizes, SizeFields } from "@/compo
 import { SearchPicker } from "@/components/search-picker";
 import { PhotoFields } from "@/components/photo-fields";
 import { formatRupiah } from "@/lib/order-values";
-import { quotePhoto, type PhotoSize } from "@/lib/photo";
+import { invoiceQuantity, quotePhoto, type PhotoSize } from "@/lib/photo";
 import { catalogProduct, skipsDesign, isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS, type CatalogValues, type PhotoPrint, type PrintSize, type SashSlot } from "@/lib/catalog";
 import { selectUploadFiles, uploadJobs, validateUploadFiles, type SelectedFile, type UploadProgress } from "@/lib/job-upload";
 import type { ProductType } from "@/lib/orders";
@@ -31,7 +31,7 @@ function photoOrderTotal(items: Item[], sizes: PhotoSize[]) {
   for (const { specifications, quantity } of items) {
     const quote = quotePhoto(sizes, specifications.values, specifications.photoPrints);
     if (!quote || !/^\d+$/.test(quantity) || Number(quantity) < 1) return null;
-    total += quote.unitPrice * Number(quantity);
+    total += quote.unitPrice * invoiceQuantity({ specifications, quantity: Number(quantity) });
   }
   return Number.isSafeInteger(total) ? total : null;
 }

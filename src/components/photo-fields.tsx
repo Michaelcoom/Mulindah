@@ -3,7 +3,7 @@
 import { useId } from "react";
 import type { CatalogValues, PhotoPrint } from "@/lib/catalog";
 import { formatRupiah } from "@/lib/order-values";
-import { EDIT_PRICES, INCLUDED_PRINTS, PAS_PRICES, PRINT_PRICES, print4RPrice, quotePhoto, SESSION_PRICES, type PhotoSize } from "@/lib/photo";
+import { EDIT_PRICES, INCLUDED_PRINTS, invoiceQuantity, PAS_PRICES, PRINT_PRICES, print4RPrice, quotePhoto, SESSION_PRICES, type PhotoSize } from "@/lib/photo";
 
 type Choice = { label: string; price?: number; hint?: string };
 
@@ -40,14 +40,26 @@ function SizeSelect({ choices, value, select }: { choices: Choice[]; value: stri
       <select className="field-control" required value={String(value ?? "")} onChange={(event) => select(event.target.value)}>
         <option value="">Pilih ukuran</option>
         {choices.map(({ label, price }) => (
-          <option key={label} value={label}>{label}{price != null && ` · ${formatRupiah(price)}`}</option>
+          <option key={label} value={label}>{label}{price != null && label !== value && ` · ${formatRupiah(price)}`}</option>
         ))}
       </select>
     </label>
   );
 }
 
-export function PhotoFields({ sizes, values, photoPrints = [], quantity, onChange }: {
+function PrintSubtotal({ price, count }: { price?: number; count: string }) {
+  if (price == null || !/^\d+$/.test(count) || Number(count) < 1) return null;
+  const subtotal = price * Number(count);
+  if (!Number.isSafeInteger(subtotal)) return null;
+  return (
+    <p className="flex basis-full justify-between text-sm text-muted tabular-nums">
+      <span>{count} × {formatRupiah(price)}</span>
+      <span>{formatRupiah(subtotal)}</span>
+    </p>
+  );
+}
+
+export function PhotoFields({ sizes, values, photoPrints, quantity, onChange }: {
   sizes: PhotoSize[]; values: CatalogValues; photoPrints?: PhotoPrint[]; quantity: string;
   onChange: (values: CatalogValues, prints: PhotoPrint[] | undefined, quantity: string) => void;
 }) {
@@ -58,8 +70,10 @@ export function PhotoFields({ sizes, values, photoPrints = [], quantity, onChang
   const includes4R = session && (service === "Foto Gaya" || service === "Foto Group");
   const rate4R = print4RPrice(sizes);
   const smallPrint = printing && service === "Pas Foto";
+  const rows = photoPrints ?? [{ size: String(size ?? ""), count: quantity }];
   const quote = quotePhoto(sizes, values, photoPrints);
-  const total = quote && /^\d+$/.test(quantity) ? quote.unitPrice * Number(quantity) : null;
+  const total = quote && /^\d+$/.test(quantity)
+    ? quote.unitPrice * invoiceQuantity({ specifications: quote.specifications, quantity: Number(quantity) }) : null;
   const breakdown = quote?.session;
   const rate = speed === "Express" || speed === "Reguler" ? PRINT_PRICES[speed] : null;
   const choices = sizes.filter((entry) => entry.service === service)
@@ -68,8 +82,16 @@ export function PhotoFields({ sizes, values, photoPrints = [], quantity, onChang
     const prints = session && next === "Pas Foto" ? [{ size: "", count: String(INCLUDED_PRINTS) }] : undefined;
     onChange({ category, service: next, ...(next === "Foto Gaya" ? { people: "1" } : {}) }, prints, "1");
   }
+  function changeRows(next: PhotoPrint[]) {
+    if (pas) return onChange(values, next, "1");
+    // Keep single-size SKs in their original per-print format.
+    if (next.length === 1) return onChange({ ...values, size: next[0].size }, undefined, next[0].count);
+    const shared = { ...values };
+    delete shared.size;
+    onChange(shared, next, String(next.reduce((sum, row) => sum + Number(row.count), 0)));
+  }
   function changeRow(index: number, update: Partial<PhotoPrint>) {
-    onChange(values, photoPrints.map((row, i) => i === index ? { ...row, ...update } : row), "1");
+    changeRows(rows.map((row, i) => i === index ? { ...row, ...update } : row));
   }
 
   return (
@@ -85,41 +107,40 @@ export function PhotoFields({ sizes, values, photoPrints = [], quantity, onChang
       {printing && <Choices title="Jenis cetak" choices={[{ label: "Pas Foto" }, { label: "Ukuran R" }, { label: "Canvas" }]}
         value={service} select={selectService} />}
       {(pas || smallPrint) && <Choices title={pas ? "Harga sesi" : "Harga per lembar"} choices={priced(pas ? PAS_PRICES : PRINT_PRICES)}
-        value={speed} select={(next) => onChange({ ...values, speed: next }, pas ? photoPrints : undefined, quantity)} />}
+        value={speed} select={(next) => onChange({ ...values, speed: next }, photoPrints, quantity)} />}
       {(pas || printing) && service && !choices.length && <p role="alert" className="form-error">
         Belum ada ukuran aktif untuk layanan ini. Hubungi Admin.
       </p>}
-      {pas && <div className="grid gap-2">
-        {photoPrints.map((row, index) => (
-          <div key={index} className="flex items-end gap-2">
+      {(pas || (printing && service)) && <div className="grid gap-2">
+        {rows.map((row, index) => (
+          <div key={index} className="flex flex-wrap items-end gap-2">
             <div className="min-w-0 flex-1">
-              <SizeSelect choices={choices.filter(({ label }) => label === row.size || !photoPrints.some((item) => item.size === label))}
+              <SizeSelect choices={choices.filter(({ label }) => label === row.size || !rows.some((item) => item.size === label))}
                 value={row.size} select={(size) => changeRow(index, { size })} />
             </div>
-            <label className="grid w-24 gap-1.5 font-semibold sm:w-28">Jumlah cetak
+            <label className="grid w-24 gap-1.5 font-semibold sm:w-1/3">Jumlah cetak
               <input className="field-control" type="number" inputMode="numeric" min="1" step="1" required value={row.count}
                 onChange={(event) => changeRow(index, { count: event.target.value })} />
             </label>
-            {photoPrints.length > 1 && <button type="button" className="action-secondary min-w-11 px-2 sm:px-3"
-              aria-label={`Hapus ukuran ${row.size || index + 1}`} onClick={() => onChange(values, photoPrints.filter((_, i) => i !== index), "1")}>
+            {rows.length > 1 && <button type="button" className="action-secondary min-w-11 px-2 sm:px-3"
+              aria-label={`Hapus ukuran ${row.size || index + 1}`} onClick={() => changeRows(rows.filter((_, i) => i !== index))}>
               <span className="text-xl sm:hidden" aria-hidden="true">×</span><span className="hidden sm:inline">Hapus</span>
             </button>}
+            {rows.length > 1 && <PrintSubtotal price={choices.find(({ label }) => label === row.size)?.price} count={row.count} />}
           </div>
         ))}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-muted">Termasuk {INCLUDED_PRINTS} cetakan gratis per sesi.{rate && ` Tambahan ${formatRupiah(rate)}/lembar.`}</p>
-          {photoPrints.length < choices.length && <button type="button" className="action-secondary"
-            onClick={() => onChange(values, [...photoPrints, { size: "", count: "1" }], "1")}>Tambah ukuran</button>}
+          {pas && <p className="text-muted">Termasuk {INCLUDED_PRINTS} cetakan gratis per sesi.{rate && ` Tambahan ${formatRupiah(rate)}/lembar.`}</p>}
+          {rows.length < choices.length && <button type="button" className="action-secondary"
+            onClick={() => changeRows([...rows, { size: "", count: "1" }])}>Tambah ukuran</button>}
         </div>
       </div>}
-      {service && !pas && <div className={`grid gap-3 sm:grid-cols-2 ${service === "Foto Gaya" && rate4R != null ? "lg:grid-cols-3" : ""}`}>
-        {printing && <SizeSelect choices={choices}
-          value={size} select={(next) => onChange({ ...values, size: next }, undefined, quantity)} />}
+      {service && !pas && !printing && <div className={`grid gap-3 sm:grid-cols-2 ${service === "Foto Gaya" && rate4R != null ? "lg:grid-cols-3" : ""}`}>
         {service === "Foto Gaya" && <label className="grid gap-1.5 font-semibold">Jumlah orang
           <input className="field-control" type="number" inputMode="numeric" min="1" max="5" required value={String(values.people)}
             onChange={(event) => onChange({ ...values, people: event.target.value }, undefined, quantity)} />
         </label>}
-        <label className="grid gap-1.5 font-semibold">{printing ? "Jumlah cetak" : session ? "Jumlah sesi" : "Jumlah"}
+        <label className="grid gap-1.5 font-semibold">{session ? "Jumlah sesi" : "Jumlah"}
           <input className="field-control" type="number" inputMode="numeric" min="1" step="1" required value={quantity}
             onChange={(event) => onChange(values, undefined, event.target.value)} />
         </label>
@@ -132,6 +153,7 @@ export function PhotoFields({ sizes, values, photoPrints = [], quantity, onChang
       {quote && total !== null && Number.isSafeInteger(total) && Number(quantity) > 0 &&
         <div aria-live="polite" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2 tabular-nums">
           <span>{breakdown ? `${breakdown.copies} lembar · ${formatRupiah(breakdown.base)}${breakdown.extra ? ` + ${breakdown.extra} × ${formatRupiah(breakdown.rate)}` : ""}`
+            : quote.printCopies && !smallPrint ? `${quote.printCopies} lembar · ${rows.length} ukuran`
             : `${quantity} × ${formatRupiah(quote.unitPrice)}`}</span>
           <strong className="text-base">{formatRupiah(total)}</strong>
         </div>}

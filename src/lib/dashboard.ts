@@ -157,7 +157,7 @@ export async function readQueueArrivals(role: "designer" | "kasir" | "cetak", us
   const trackCompletion = role === "cetak" || role === "kasir";
   const completed = trackCompletion ? `, EXISTS (
     SELECT 1 FROM history WHERE id > ? AND event_type = 'production_status'
-      AND from_value IN (${role === "kasir" ? "'cetak', 'foto'" : "'cetak'"}) AND to_value = 'selesai'
+      AND from_value IN (${role === "kasir" ? "'cetak', 'selesai_cetak'" : "'cetak'"}) AND to_value = 'selesai'
   ) AS completed` : "";
   return (await getDatabase()).get(`SELECT (${HISTORY_CURSOR}) AS cursor, COUNT(*) AS count,
     ${role === "cetak" ? "NULL" : "MAX(id)"} AS orderId${queueSize}${completed} FROM (${matches[role]})`,

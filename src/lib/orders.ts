@@ -2,7 +2,7 @@ import "server-only";
 
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { readRupiah } from "@/lib/form-values";
-import { quotePhoto, selectableSizes, type PhotoSize } from "@/lib/photo";
+import { invoiceQuantity, quotePhoto, selectableSizes, type PhotoSize } from "@/lib/photo";
 import { readPhotoSizes } from "@/lib/photo-sizes";
 import { insertHistory } from "@/lib/history";
 import { cashMethod, cashStatus, PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
@@ -217,8 +217,11 @@ export function readJobSpecifications(product: ProductType, raw: unknown, quanti
     const quote = quotePhoto(selectableSizes(product.photoSizes ?? [], previous), inputs, submitted.photoPrints);
     if (!quote) throw new OrderInputError(inputs.service === "Foto Gaya" && !/^[1-5]$/.test(String(inputs.people))
       ? "Foto Gaya hanya untuk 1–5 orang." : "Periksa layanan foto, ukuran, dan jumlah cetak.");
-    if (quote.specifications.photoPrints && quantity !== 1) throw new OrderInputError("Gunakan satu item per sesi Pas Foto.");
-    if (!Number.isSafeInteger(quote.unitPrice * quantity)) throw new OrderInputError("Jumlah foto terlalu besar.");
+    if (quote.session && quantity !== 1) throw new OrderInputError("Gunakan satu item per sesi Pas Foto.");
+    if (quote.printCopies !== undefined && quote.printCopies !== quantity) throw new OrderInputError("Jumlah cetak foto tidak sesuai dengan rincian ukuran.");
+    if (!Number.isSafeInteger(quote.unitPrice * invoiceQuantity({ specifications: quote.specifications, quantity }))) {
+      throw new OrderInputError("Jumlah foto terlalu besar.");
+    }
     return quote.specifications;
   }
   const values: CatalogValues = {};
@@ -402,7 +405,7 @@ export function discountedTotal(subtotal: number, discount: number | null) {
   return subtotal - discount;
 }
 
-export function readInvoicePrices(jobs: Pick<Job, "id" | "quantity" | "defaultPrice">[], form: FormData) {
+export function readInvoicePrices(jobs: Pick<Job, "id" | "quantity" | "defaultPrice" | "specifications">[], form: FormData) {
   const items = jobs.map((job) => {
     const standard = form.get(`standard:${job.id}`);
     if (standard !== null && (job.defaultPrice == null || readNonnegativeInteger(standard) !== job.defaultPrice)) {
@@ -410,7 +413,7 @@ export function readInvoicePrices(jobs: Pick<Job, "id" | "quantity" | "defaultPr
     }
     const price = standard === null ? readRupiah(form.get(`price:${job.id}`)) : job.defaultPrice ?? null;
     if (price === null) throw new OrderInputError(`Masukkan harga satuan dalam rupiah untuk ${job.id}.`);
-    return { id: job.id, price, subtotal: price * job.quantity };
+    return { id: job.id, price, subtotal: price * invoiceQuantity(job) };
   });
   const subtotal = items.reduce((sum, item) => sum + item.subtotal, 0);
   const discount = readNonnegativeInteger(form.get("discount") ?? "0");

@@ -5,14 +5,16 @@ import { db } from "./shop-db.mjs";
 const { quotePhoto } = await import("../src/lib/photo.ts");
 const { createInvoice, createOrder, readOrder, readInvoice, readOrderProducts } = await import("../src/lib/orders.ts");
 const { readPhotoSizes, savePhotoSize } = await import("../src/lib/photo-sizes.ts");
-const { reviseJob } = await import("../src/lib/order-corrections.ts");
+const { canReviseJob, correctInvoicePrices, correctOrder, reviseJob } = await import("../src/lib/order-corrections.ts");
 const { finishSheet } = await import("../src/lib/finish-sheet.ts");
+const { ownsPhotoJob } = await import("../src/lib/production.ts");
 const { readDashboard, readQueueArrivals } = await import("../src/lib/dashboard.ts");
 const { ROLE_LABEL, storedRole } = await import("../src/lib/roles.ts");
 
 const foto = { id: 1, username: "studio", role: "photographer" };
 const kasir = { id: 2, username: "cashier", role: "kasir" };
-for (const user of [foto, kasir]) {
+const pickup = { id: 3, username: "pickup", role: "pickup" };
+for (const user of [foto, kasir, pickup]) {
   const { base, override } = storedRole(user.role);
   await db.run("INSERT INTO users (id, username, password_hash, role, role_override, created_at, updated_at) VALUES (?, ?, '', ?, ?, 1, 1)",
     user.id, user.username, base, override);
@@ -156,6 +158,52 @@ test("Each Pas Foto session includes two prints across all sizes and the cashier
   assert.equal(prices.get(jobs[2].id), 57000);
 });
 
+test("Cetak Foto keeps per-size quantities and charges the correct rates on one SK and nota", async () => {
+  const pasPrints = [{ size: "2x3", count: "2" }, { size: "4x6", count: "3" }];
+  const id = await create([
+    line({ category: "Cetak Foto", service: "Pas Foto", speed: "Express" }, 5, pasPrints),
+    line({ category: "Cetak Foto", service: "Pas Foto", speed: "Reguler" }, 5, pasPrints),
+    line({ category: "Cetak Foto", service: "Ukuran R" }, 5, [{ size: "3R", count: "2" }, { size: "4R", count: "3" }]),
+    line({ category: "Cetak Foto", service: "Canvas" }, 3, [{ size: "16R", count: "1" }, { size: "20R", count: "2" }]),
+  ]);
+  const { order, jobs } = await readOrder(id, undefined, true);
+  assert.deepEqual(jobs.map((job) => job.defaultPrice), [4000, 3000, 19000, 850000]);
+  assert.deepEqual(await db.values("SELECT quantity FROM work_sheets WHERE order_id = ?", id), [18]);
+  assert.deepEqual(jobs[0].specifications.photoPrints, pasPrints);
+  assert.equal(jobs[2].specifications.details.at(-1).value, "3R × 2, 4R × 3");
+  const form = new FormData();
+  form.set("orderRevision", order.updatedAt);
+  form.set("paymentStatus", "belum_bayar");
+  for (const job of jobs) form.set(`standard:${job.id}`, job.defaultPrice);
+  const saved = await createInvoice(kasir, id, form);
+  assert.equal((await readInvoice(id)).invoice.total, 904000);
+  form.set("orderRevision", saved.revision);
+  form.set("invoiceId", saved.id);
+  form.set("revision", saved.revision);
+  for (const job of jobs) {
+    form.delete(`standard:${job.id}`);
+    form.set(`price:${job.id}`, job.defaultPrice);
+  }
+  form.set(`price:${jobs[2].id}`, 18000);
+  await correctInvoicePrices(kasir.id, id, form);
+  assert.equal((await readInvoice(id)).invoice.total, 903000);
+});
+
+test("Cetak Foto rejects repeated, unavailable, incomplete and inconsistent size rows", async () => {
+  const values = { category: "Cetak Foto", service: "Ukuran R" };
+  const first = { size: "3R", count: "1" };
+  const second = { size: "4R", count: "1" };
+  for (const item of [
+    line(values, 2, [first, first]),
+    line(values, 2, [first, { size: "2x3", count: "1" }]),
+    line(values, 2, [first, { size: "", count: "1" }]),
+    line(values, 1, [first, { ...second, count: "0" }]),
+    line(values, 2, [first, { ...second, count: "1.5" }]),
+    line(values, 1, [first, second]),
+    line({ ...values, size: "3R" }, 2, [first, second]),
+  ]) await assert.rejects(create([item]), /foto/i);
+});
+
 test("Revising Pas Foto recalculates the price and clears stale print details", async () => {
   const id = await create([pas("Reguler", 2)]);
   async function revise(item) {
@@ -179,7 +227,7 @@ test("Revising Pas Foto recalculates the price and clears stale print details", 
   assert.equal(edited.specifications.values.speed, undefined);
 });
 
-test("Foto owns the grouped SK through completion, with no Cetak queue, alert or stock duplication", async () => {
+test("Foto needs a nota to finish printing and only a subsequent Pick-Up scan releases the grouped SK", async () => {
   const before = await readDashboard("cetak", 1);
   const id = await create([pas("Express", 5), line({ category: "Cetak Foto", service: "Ukuran R", size: "4R" }, 3)]);
   const { order, jobs } = await readOrder(id);
@@ -193,11 +241,16 @@ test("Foto owns the grouped SK through completion, with no Cetak queue, alert or
   assert.equal((await queued("cetak", null, true)).length, 0);
   assert.equal((await readQueueArrivals("cetak", "printer", before.cursor)).count, 0);
   assert.equal((await readQueueArrivals("kasir", "cashier", before.cursor)).count, 1);
+  assert.equal(await ownsPhotoJob(db, sheetId, foto.id), true);
+  assert.equal(await ownsPhotoJob(db, sheetId, 99), false);
+  await assert.rejects(finishSheet(foto, sheetId, updatedAt), /belum membuat nota/);
+  await assert.rejects(finishSheet(pickup, sheetId), /belum membuat nota/);
   const form = new FormData();
   form.set("orderRevision", order.updatedAt);
   form.set("paymentStatus", "belum_bayar");
   jobs.forEach((job) => form.set(`price:${job.id}`, 10000));
   await createInvoice(kasir, id, form);
+  await assert.rejects(finishSheet(pickup, sheetId), /belum menandai/);
   assert.equal((await queued("cetak")).length, 0);
   assert.equal((await queued("kasir")).length, 0);
   await assert.rejects(finishSheet({ ...foto, id: 99 }, sheetId, updatedAt), /tidak ditemukan/);
@@ -206,17 +259,43 @@ test("Foto owns the grouped SK through completion, with no Cetak queue, alert or
   await db.run("INSERT INTO stock_items (product_type_id, per_unit, minimum) VALUES (?, 1, 0)", productTypeId);
   const { cursor } = await readDashboard("kasir", 1);
   await finishSheet(foto, sheetId, updatedAt);
+  const printed = await readOrder(id);
+  assert.ok(printed.jobs.every((job) => job.productionStatus === "selesai_cetak" && !canReviseJob(foto, foto.id, job)));
+  assert.equal((await queued("photographer", foto.id))[0].productionStatus, "selesai_cetak");
+  assert.equal((await queued("kasir")).length, 0);
+  assert.equal((await queued("cetak")).length, 0);
+  assert.equal((await readQueueArrivals("kasir", "cashier", cursor)).completed, 0);
+  assert.equal(await db.value("SELECT COUNT(*) FROM stock_movements WHERE sheet_id = ?", sheetId), 0);
+  await assert.rejects(finishSheet(foto, sheetId, printed.jobs[0].updatedAt), /berubah/);
+  await finishSheet(pickup, sheetId);
   const saved = await readOrder(id);
-  assert.ok(saved.jobs.every((job) => job.productionStatus === "selesai" && job.printedBy === foto.username && job.printedAt));
+  assert.ok(saved.jobs.every((job, i) => job.productionStatus === "selesai" && job.printedBy === foto.username &&
+    job.printedAt && job.printedAt === printed.jobs[i].printedAt));
   assert.equal(saved.order.paymentStatus, "belum_bayar");
   assert.equal((await queued("kasir"))[0].productionStatus, "selesai");
   assert.equal((await readQueueArrivals("kasir", "cashier", cursor)).completed, 1);
   assert.equal((await readQueueArrivals("cetak", "printer", cursor)).completed, 0);
   assert.deepEqual((await readDashboard("cetak", 1)).metrics, before.metrics);
   await assert.rejects(finishSheet(foto, sheetId, updatedAt), /sudah selesai/);
-  await assert.rejects(finishSheet({ ...kasir, role: "pickup" }, sheetId), /sudah selesai/);
+  await assert.rejects(finishSheet(pickup, sheetId), /sudah selesai/);
   assert.deepEqual(await db.values("SELECT delta FROM stock_movements WHERE sheet_id = ?", sheetId), [-4]);
-  assert.equal(await db.value("SELECT COUNT(*) FROM history WHERE order_id = ? AND from_value = 'foto' AND to_value = 'selesai' AND actor_id = ?", id, foto.id), 2);
+  assert.equal(await db.value("SELECT COUNT(*) FROM history WHERE order_id = ? AND from_value = 'foto' AND to_value = 'selesai_cetak' AND actor_id = ?", id, foto.id), 2);
+  assert.equal(await db.value("SELECT COUNT(*) FROM history WHERE order_id = ? AND from_value = 'selesai_cetak' AND to_value = 'selesai' AND actor_id = ?", id, pickup.id), 2);
+});
+
+test("Manual corrections cannot skip Foto printing or the Pick-Up scan", async () => {
+  const id = await create([pas("Reguler", 2)]);
+  const { order, jobs: [job] } = await readOrder(id);
+  const form = new FormData();
+  form.set("customer", order.customerName);
+  form.set("revision", order.updatedAt);
+  const fields = { revision: job.updatedAt, product: productTypeId, quantity: job.quantity, designer: foto.username };
+  for (const [key, value] of Object.entries(fields)) form.set(`${job.id}:${key}`, value);
+  for (const status of ["selesai_cetak", "selesai", "diambil"]) {
+    form.set(`${job.id}:status`, status);
+    await assert.rejects(correctOrder(kasir.id, id, form), /Ruang foto|Pick-Up/);
+  }
+  assert.equal((await readOrder(id)).jobs[0].productionStatus, "foto");
 });
 
 test("Invalid sizes, quantities, group sizes and unauthorized orders are rejected on the server", async () => {

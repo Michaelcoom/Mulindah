@@ -46,7 +46,8 @@ export default async function CorrectionPage({ params }: { params: Promise<{ id:
                 Status produksi
                 <select name={`${job.id}:status`} aria-label="Status produksi" className="field-control" defaultValue={job.productionStatus}>
                   {Object.entries(PRODUCTION_STATUS).filter(([value]) => job.catalogKey === PHOTO_KEY
-                    ? ["foto", "selesai", "diambil"].includes(value) : value !== "foto").map(([value, label]) => (
+                    ? value === "foto" || value === job.productionStatus || (value === "diambil" && job.productionStatus === "selesai")
+                    : value !== "foto" && value !== "selesai_cetak").map(([value, label]) => (
                     value !== "kasir" || job.productionStatus === "kasir" ? <option key={value} value={value}>{label}</option> : null
                   ))}
                 </select>

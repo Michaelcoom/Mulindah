@@ -6,6 +6,7 @@ import { requireRole } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { formatDate, formatRupiah, formatSize, PAYMENT_METHOD, PAYMENT_STATUS } from "@/lib/order-values";
 import { formatOrderNumber, readInvoice, readOrder } from "@/lib/orders";
+import { invoiceQuantity } from "@/lib/photo";
 
 export const metadata: Metadata = { title: "Cetak nota" };
 
@@ -29,14 +30,15 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
       <ul className="receipt-section receipt-items" aria-label="Item nota">
         {result.jobs.map((job) => {
           const price = prices.get(job.id);
+          const quantity = invoiceQuantity(job);
           return (
             <li key={job.id}>
               <p className="font-bold">{job.product}{job.option && ` · ${job.option}`}</p>
               {job.hasDimensions === 1 && <p>{formatSize(job.width, job.height, job.unit)}</p>}
               {(job.specifications.details ?? []).map(({ label, value }) => <p key={label}>{label} {value}</p>)}
               <div className="receipt-row">
-                <span>{job.quantity} × {price === undefined ? "—" : formatRupiah(price)}</span>
-                <strong>{price === undefined ? "—" : formatRupiah(price * job.quantity)}</strong>
+                <span>{quantity !== job.quantity ? `${job.quantity} lembar` : `${quantity} × ${price === undefined ? "—" : formatRupiah(price)}`}</span>
+                <strong>{price === undefined ? "—" : formatRupiah(price * quantity)}</strong>
               </div>
             </li>
           );

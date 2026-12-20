@@ -5,10 +5,10 @@ import { RupiahInput } from "@/components/rupiah-input";
 import { saveInvoice, saveInvoicePrices, savePayment } from "@/app/pesanan/actions";
 import { formatRupiah, paymentMethods, PAYMENT_STATUS, type PaymentStatus } from "@/lib/order-values";
 import type { Invoice, Job, PendingReturn } from "@/lib/orders";
-import { printInvoice } from "./print-invoice";
+import { printReceipt } from "./print-receipt";
 
 type InvoiceJob = Pick<Job, "id" | "sheetId" | "product" | "option" | "quantity" | "defaultPrice"> & {
-  price?: number; variant?: string; item: number | null;
+  price?: number; variant?: string; item: number | null; combined: boolean;
 };
 
 function usePricing(jobs: InvoiceJob[], savedDiscount = 0) {
@@ -45,7 +45,7 @@ function PriceFields({ jobs, pricing }: { jobs: InvoiceJob[]; pricing: ReturnTyp
         const preset = job.defaultPrice;
         const special = preset != null && pricing.overrides[job.id] !== undefined;
         const product = [job.product, job.option, job.variant].filter(Boolean).join(" · ");
-        const label = `Harga satuan ${product} (Rp)`;
+        const label = `${job.combined ? "Harga semua ukuran" : "Harga satuan"} ${product} (Rp)`;
         return (
           <div key={job.id} className="grid min-w-0 gap-1.5 text-sm font-semibold">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -57,11 +57,11 @@ function PriceFields({ jobs, pricing }: { jobs: InvoiceJob[]; pricing: ReturnTyp
                 </button>
               )}
             </div>
-            <span className="font-normal text-muted">{job.sheetId}{job.item && ` · Item ${job.item}`} · {job.quantity} unit</span>
+            <span className="font-normal text-muted">{job.sheetId}{job.item && ` · Item ${job.item}`}{!job.combined && ` · ${job.quantity} unit`}</span>
             {preset != null && !special ? (
               <div className="flex flex-wrap justify-between gap-2 rounded-lg bg-surface px-3 py-2.5 tabular-nums">
                 <input type="hidden" name={`standard:${job.id}`} value={preset} />
-                <span>{formatRupiah(preset)} × {job.quantity}</span>
+                <span>{job.combined ? "Total semua ukuran" : `${formatRupiah(preset)} × ${job.quantity}`}</span>
                 <strong>{formatRupiah(preset * job.quantity)}</strong>
               </div>
             ) : (
@@ -146,7 +146,7 @@ export function InvoiceForm(props: InvoiceProps) {
     const result = await save(props.orderId, { error: null }, form);
     if (result.error) return { error: result.error };
     setEditing(false);
-    return { error: result.print ? await printInvoice(result.print) : null };
+    return { error: result.print ? await printReceipt({ kind: "nota", ...result.print }) : null };
   }, { error: null });
   const controls = { action, pending, error: state.error };
   const revision = props.invoice?.updatedAt ?? props.orderRevision;

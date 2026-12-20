@@ -18,7 +18,8 @@ import { canReviseJob } from "@/lib/order-corrections";
 import { deletionVersion } from "@/lib/order-deletion";
 import { variantField } from "@/lib/stock-values";
 import { DeleteOrderButton } from "./delete-order-button";
-import { PhotoReady } from "./photo-ready";
+import { PhotoPrint } from "./photo-print";
+import { invoiceQuantity } from "@/lib/photo";
 
 export const metadata: Metadata = { title: "Detail pesanan" };
 
@@ -39,13 +40,14 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   const invoice = billing?.invoice;
   const groups = Map.groupBy(jobs, (job) => job.sheetId);
   const invoiceJobs = jobs.map((job) => {
-    const { id, sheetId, product, option, quantity } = job;
+    const { id, sheetId, product, option } = job;
+    const quantity = invoiceQuantity(job);
     const lines = groups.get(sheetId)!;
     const field = variantField(job.catalogKey);
     const variant = job.catalogKey === PHOTO_KEY ? job.specifications.details?.map(({ label, value }) =>
       label === "Jumlah orang" ? `${value} orang` : label === "Edit" || label === "Cetak Foto" ? `${label} ${value}` : value).join(" · ")
       : field && String(job.specifications.values?.[field] ?? "");
-    return { id, sheetId, product, option, variant, quantity, price: billing?.prices.get(id),
+    return { id, sheetId, product, option, variant, quantity, combined: quantity !== job.quantity, price: billing?.prices.get(id),
       defaultPrice: billing ? undefined : job.defaultPrice, item: lines.length > 1 ? lines.indexOf(job) + 1 : null };
   });
 
@@ -135,7 +137,9 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                       )}
                       {(canManageNota || user.role === "photographer") && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          {price !== undefined && <p className="text-sm text-muted">{formatRupiah(price)} per unit · <strong className="text-ink">{formatRupiah(price * job.quantity)}</strong></p>}
+                          {price !== undefined && <p className="text-sm text-muted">
+                            {invoiceJobs[index].combined ? "Total semua ukuran" : `${formatRupiah(price)} per unit`} · <strong className="text-ink">{formatRupiah(price * invoiceJobs[index].quantity)}</strong>
+                          </p>}
                           {job.sheetId === job.id && <Link className="text-sm font-semibold text-accent hover:underline" href={`/sk/${job.sheetId}/cetak`}>Pratinjau SK</Link>}
                         </div>
                       )}
@@ -145,8 +149,11 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                             requiresDesign: job.requiresDesign, status: job.productionStatus, paymentStatus: order.paymentStatus,
                           })} />
                       )}
-                      {user.role === "photographer" && sheet.at(-1) === job && sheet.some((item) => item.productionStatus === "foto") && (
-                        <PhotoReady sheetId={job.sheetId} revision={Math.max(...sheet.map((item) => item.updatedAt))} count={sheet.length} />
+                      {user.role === "photographer" && sheet.at(-1) === job &&
+                        sheet.some((item) => item.productionStatus === "foto" || item.productionStatus === "selesai_cetak") && (
+                        <PhotoPrint sheetId={job.sheetId} revision={Math.max(...sheet.map((item) => item.updatedAt))} count={sheet.length}
+                          finished={sheet.every((item) => item.productionStatus !== "foto")}
+                          hasInvoice={Boolean(order.invoiceId)} />
                       )}
                     </li>
                   );

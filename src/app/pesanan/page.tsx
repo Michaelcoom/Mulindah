@@ -77,8 +77,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       {order.jobs.map((job) => (
                         <div key={job.id} className="flex flex-wrap items-center gap-2 py-0.5">
                           {job.id}
-                          <StatusBadge label={job.printing ? "Sedang diproses" : job.status === "cetak" ? "Antrean cetak" :
-                            job.status === "selesai" ? "Siap diambil" : PRODUCTION_STATUS[job.status]}
+                          <StatusBadge label={job.printing ? "Sedang diproses" : job.status === "cetak" ? "Antrean cetak" : PRODUCTION_STATUS[job.status]}
                             tone={job.status === "selesai" ? "success" : job.status === "diambil" ? "neutral" : "active"} />
                         </div>
                       ))}

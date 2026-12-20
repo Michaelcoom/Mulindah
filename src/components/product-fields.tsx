@@ -6,7 +6,7 @@ import { SearchPicker } from "@/components/search-picker";
 import { catalogProduct, PHOTO_KEY, SASH_HINTS, SASH_SLOTS, SASH_KEY, type JobSpecifications } from "@/lib/catalog";
 import { PhotoFields } from "@/components/photo-fields";
 import { RupiahInput } from "@/components/rupiah-input";
-import { quotePhoto, selectableSizes } from "@/lib/photo";
+import { hasCombinedPrice, quotePhoto, selectableSizes } from "@/lib/photo";
 import type { Job, ProductType } from "@/lib/orders";
 
 export function ProductFields({ job, products, billing }: { job: Job; products: ProductType[]; billing?: { price?: number } }) {
@@ -23,7 +23,8 @@ export function ProductFields({ job, products, billing }: { job: Job; products: 
   const photoSizes = selectableSizes(type?.photoSizes ?? [], productId === job.productTypeId ? job.specifications : undefined);
   const quote = photo && changed ? quotePhoto(photoSizes, specifications.values ?? {}, specifications.photoPrints) : null;
   const originalRate = quote && job.catalogKey === PHOTO_KEY ? quotePhoto(photoSizes, job.specifications.values ?? {}, job.specifications.photoPrints)?.unitPrice : null;
-  const price = quote && originalRate !== quote.unitPrice ? quote.unitPrice : billing?.price;
+  const combined = hasCombinedPrice(specifications);
+  const price = quote && (originalRate !== quote.unitPrice || combined !== hasCombinedPrice(job.specifications)) ? quote.unitPrice : billing?.price;
   const options = type?.options.filter((option) => option.active || option.id === job.optionId) ?? [];
   const productOptions = products.filter((item) => item.active || item.id === job.productTypeId).map((item) => ({
     value: String(item.id), label: item.name + (item.active ? "" : " (nonaktif)"),
@@ -103,7 +104,7 @@ export function ProductFields({ job, products, billing }: { job: Job; products: 
         <label className="grid min-w-48 flex-1 gap-1.5 text-sm font-semibold">Catatan
           <textarea className="field-control" name={`${job.id}:notes`} rows={2} maxLength={1000} defaultValue={job.notes} />
         </label>
-        {billing && <label className="grid gap-1.5 text-sm font-semibold">Harga satuan (Rp)
+        {billing && <label className="grid gap-1.5 text-sm font-semibold">{combined ? "Harga semua ukuran (Rp)" : "Harga satuan (Rp)"}
           <RupiahInput key={price} name={`${job.id}:price`} required defaultValue={price} />
         </label>}
       </div>

@@ -26,7 +26,8 @@ export const PRODUCTION_STATUS = {
   kasir: "Menunggu nota",
   foto: "Diproses Foto",
   cetak: "Cetak",
-  selesai: "Selesai",
+  selesai_cetak: "Selesai cetak",
+  selesai: "Siap diambil",
   diambil: "Diambil",
 } as const;
 

@@ -11,6 +11,7 @@ import { paymentChanges } from "@/lib/transaction-recap";
 import { catalogProduct, initialProductionStatus, skipsDesign, PHOTO_KEY } from "@/lib/catalog";
 import type { SessionUser } from "@/lib/auth";
 import { isFinished, syncFinishedStock } from "@/lib/stock-completion";
+import { invoiceQuantity } from "@/lib/photo";
 
 type FieldValues = Record<string, string | number | null>;
 type HistoryContext = { actorId: number; orderId: number; jobId?: string; reason?: string; at: number };
@@ -32,7 +33,7 @@ function checkRevision(value: FormDataEntryValue | null, expected: number) {
 // A change to any item invalidates unprinted previews, including a preview
 // opened from a different item in the same group. Never reassign a printed QR.
 async function regroupOpenSheets(db: DatabaseQueries, jobs: Job[]) {
-  const locked = new Set(jobs.filter((job) => job.printOpened || job.productionStatus === "selesai" || job.productionStatus === "diambil")
+  const locked = new Set(jobs.filter((job) => !isUnstarted(job))
     .map((job) => job.sheetId));
   const open = jobs.filter((job) => !locked.has(job.sheetId));
   if (!open.length) return;
@@ -90,8 +91,15 @@ function readCorrection(job: Job, form: FormData, products: ProductType[], bille
   let status = formText(field("status"));
   if (!Object.hasOwn(PRODUCTION_STATUS, status)) throw new OrderInputError(`Status produksi tidak valid untuk ${job.id}.`);
   const initial = initialProductionStatus(line.type.catalogKey, line.direct, line.specifications);
+  if (status === "selesai_cetak" && (job.productionStatus !== status || initial !== "foto")) {
+    throw new OrderInputError(`Selesaikan cetak ${job.id} di Ruang foto.`);
+  }
+  if ((job.catalogKey === PHOTO_KEY || initial === "foto") && status !== job.productionStatus &&
+      (status === "selesai" || (status === "diambil" && job.productionStatus !== "selesai"))) {
+    throw new OrderInputError(`Pindai ${job.id} di Pick-Up terlebih dahulu.`);
+  }
   if (status === "foto" && initial !== "foto") status = initial;
-  if (initial === "foto" && status !== "selesai" && status !== "diambil") {
+  if (initial === "foto" && status !== "selesai_cetak" && status !== "selesai" && status !== "diambil") {
     status = "foto";
   } else if (!billed && initial === "kasir" && isUnstarted(job)) {
     if (status === "selesai" || status === "diambil") throw new OrderInputError(`Buat nota terlebih dahulu untuk ${job.id}.`);
@@ -111,7 +119,7 @@ function readCorrection(job: Job, form: FormData, products: ProductType[], bille
 }
 
 function isUnstarted(job: Job) {
-  return !job.printOpened && !isFinished(job.productionStatus);
+  return !job.printOpened && job.productionStatus !== "selesai_cetak" && !isFinished(job.productionStatus);
 }
 
 export function canReviseJob(user: SessionUser, createdBy: number, job: Job) {
@@ -186,12 +194,10 @@ export async function correctInvoicePrices(actorId: number, orderId: number, for
     }
     const { invoice, prices } = billing;
     checkRevision(form.get("revision"), invoice.updatedAt);
-    const jobs = await db.all<{ id: string; quantity: number; revision: number }>(
-      `SELECT j.id, j.quantity, o.updated_at AS revision FROM jobs j JOIN orders o ON o.id = j.order_id
-       WHERE j.order_id = ?`, orderId);
-    if (!jobs.length) throw new OrderInputError("Nota tidak memiliki surat kerja.");
-    checkRevision(form.get("orderRevision"), jobs[0].revision);
-    const { items, total, discount } = readInvoicePrices(jobs, form);
+    const result = await readOrder(orderId, db);
+    if (!result?.jobs.length) throw new OrderInputError("Nota tidak memiliki surat kerja.");
+    checkRevision(form.get("orderRevision"), result.order.updatedAt);
+    const { items, total, discount } = readInvoicePrices(result.jobs, form);
     const changed = items.filter((item) => prices.get(item.id) !== item.price);
     if (!changed.length && discount === invoice.discount) {
       if (form.get("intent") === "print") return { id: invoice.id, revision: invoice.updatedAt };
@@ -203,7 +209,7 @@ export async function correctInvoicePrices(actorId: number, orderId: number, for
     let status = previous;
     if (paid > 0 && paid >= total) status = "dibayar";
     else if (previous === "dibayar" && paid < total) status = paid > 0 ? "dp" : "belum_bayar";
-    const at = Math.max(Date.now(), jobs[0].revision + 1, invoice.updatedAt + 1);
+    const at = Math.max(Date.now(), result.order.updatedAt + 1, invoice.updatedAt + 1);
     const context = { actorId, orderId, at, reason: `Edit nota ${invoice.id}` };
     await db.batch([
       ...(discount === invoice.discount ? [] : [insertHistory({ ...context, type: "admin_edit",
@@ -270,7 +276,7 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
 
     const products = await readOrderProducts("admin", true, db);
     const lines = jobs.map((job) => readCorrection(job, form, products, Boolean(invoice)));
-    const subtotal = lines.reduce((sum, line) => sum + line.quantity * (line.price ?? 0), 0);
+    const subtotal = lines.reduce((sum, line) => sum + invoiceQuantity(line) * (line.price ?? 0), 0);
     const total = discountedTotal(subtotal, invoice?.discount ?? 0);
     const payment = invoice ? readCorrectedPayment(form, total, invoice.paymentStatus, invoice.paymentMethod, invoice.paid) : null;
     const paymentStatus = payment?.status ?? null;
