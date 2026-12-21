@@ -127,7 +127,17 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
                     </td>
                     {files && (
                       <td role="cell">
-                        {inProduction ? job.printedBy ?? "—" : user.role === "cetak" ? <OperatorPrint jobId={job.id} names={names} />
+                        {inProduction ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="wrap-anywhere">{job.printedBy ?? "—"}</span>
+                            {user.role === "cetak" && job.catalogKey !== PHOTO_KEY && (
+                              <Link href={`/sk/${job.id}/cetak?ulang=1`} prefetch={false}
+                                aria-label={`Cetak ulang SK ${job.id}`} className="row-target action-secondary whitespace-nowrap">
+                                Cetak ulang SK
+                              </Link>
+                            )}
+                          </div>
+                        ) : user.role === "cetak" ? <OperatorPrint jobId={job.id} names={names} />
                           : <Link href={`/sk/${job.id}/cetak`} className="action-secondary whitespace-nowrap">Pratinjau SK</Link>}
                       </td>
                     )}

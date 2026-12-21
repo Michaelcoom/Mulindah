@@ -1,18 +1,20 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { PrintButton } from "@/components/print-button";
+import { PrintButton, type OperatorPrintRequest } from "@/components/print-button";
 
 export function Receipt({ kind, id, orderId, operatorPrint, batch, children }: {
-  kind: "nota" | "sk"; id: string; orderId: number; operatorPrint?: { id: number; opened: boolean }; children: ReactNode;
+  kind: "nota" | "sk"; id: string; orderId: number; operatorPrint?: OperatorPrintRequest; children: ReactNode;
   batch?: { revision: number; sheets: ReactNode };
 }) {
+  const reprinting = operatorPrint && "reprint" in operatorPrint;
+  const printKey = reprinting ? `${id}-ulang-${operatorPrint.reprint.number}` : operatorPrint?.id ?? id;
   return (
     <main className="receipt-preview">
       <div className="receipt-controls flex flex-wrap items-center justify-between gap-3">
-        <Link href={operatorPrint ? "/dashboard/cetak" : `/pesanan/${orderId}`} className="action-secondary">
-          {operatorPrint ? "Kembali ke antrean" : "Detail pesanan"}
+        <Link href={reprinting ? "/dashboard/cetak?tab=proses" : operatorPrint ? "/dashboard/cetak" : `/pesanan/${orderId}`} className="action-secondary">
+          {reprinting ? "Kembali ke Sedang diproses" : operatorPrint ? "Kembali ke antrean" : "Detail pesanan"}
         </Link>
-        <PrintButton kind={kind} id={id} operatorPrint={operatorPrint} batchRevision={batch?.revision} key={operatorPrint?.id ?? id} />
+        <PrintButton kind={kind} id={id} operatorPrint={operatorPrint} batchRevision={batch?.revision} key={printKey} />
       </div>
       <ReceiptSheet kind={kind} id={id}>{children}</ReceiptSheet>
       {batch?.sheets}

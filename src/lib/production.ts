@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
+import { recordHistory } from "@/lib/history";
 import { isApproved, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { PHOTO_KEY, type SashSlot } from "@/lib/catalog";
 
@@ -14,6 +15,34 @@ export function hasOpenedPrint(alias: "j" | "sheet") {
 export const HAS_OPENED_SK_PRINT = hasOpenedPrint("j");
 export const PRINT_QUEUE_FILTER = `j.production_status = 'cetak' AND NOT ${HAS_OPENED_SK_PRINT}`;
 export const IN_PRODUCTION_FILTER = `j.production_status = 'cetak' AND ${HAS_OPENED_SK_PRINT}`;
+
+export type OperatorReprint = { orderId: number; revision: number; updatedAt: number; number: number };
+
+export function readOperatorReprint(db: DatabaseQueries, jobId: string) {
+  // Only operator reprints have an opening time but no new operator assignment.
+  return db.get<OperatorReprint>(
+    `SELECT j.order_id AS orderId, j.revision_number AS revision, j.updated_at AS updatedAt,
+       (SELECT COUNT(*) + 1 FROM history h WHERE h.job_id = j.id AND h.order_id = j.order_id
+         AND h.job_revision = j.revision_number AND h.event_type = 'print_sk'
+         AND h.entered_name IS NULL AND h.print_opened_at IS NOT NULL) AS number
+     FROM work_sheets j JOIN product_types p ON p.id = j.product_type_id
+     WHERE j.id = ? AND p.catalog_key IS NOT ? AND ${IN_PRODUCTION_FILTER}`, jobId, PHOTO_KEY);
+}
+
+export async function recordOperatorReprint(actorId: number, jobId: string, preview: OperatorReprint) {
+  return (await getDatabase()).transaction(async (db) => {
+    const current = await readOperatorReprint(db, jobId);
+    if (!current || current.orderId !== preview.orderId || current.revision !== preview.revision ||
+        current.updatedAt !== preview.updatedAt || current.number !== preview.number) return false;
+
+    const at = Date.now();
+    await recordHistory(db, {
+      actorId, jobId, orderId: current.orderId, jobRevision: current.revision, type: "print_sk",
+      reason: `Cetak ulang ke-${current.number}`, at, printOpenedAt: at,
+    });
+    return true;
+  });
+}
 
 export function readPrintBatch(db: DatabaseQueries, userId: number, jobId: string, printId: number) {
   return db.all<{ id: number; jobId: string; orderId: number; operator: string; opened: number | null; eligible: number }>(

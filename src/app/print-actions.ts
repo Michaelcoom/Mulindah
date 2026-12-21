@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { insertHistory, recordHistory } from "@/lib/history";
-import { ownsPhotoJob, PRINT_QUEUE_FILTER, readPrintBatch } from "@/lib/production";
+import { ownsPhotoJob, PRINT_QUEUE_FILTER, readPrintBatch, recordOperatorReprint, type OperatorReprint } from "@/lib/production";
 
 type PrintState = { error: string | null };
 
@@ -55,6 +55,14 @@ export async function openOperatorPrint(jobId: string, printId: number): Promise
   if (!started) return { error: "SK sudah berubah atau sudah diproses. Kembali ke antrean cetak." };
   revalidatePath("/dashboard/[role]", "page");
   revalidatePath(`/pesanan/${started.orderId}`);
+  return { error: null };
+}
+
+export async function openOperatorReprint(jobId: string, preview: OperatorReprint): Promise<PrintState> {
+  const user = await requireRole("cetak");
+  if (typeof jobId !== "string" || !preview || !await recordOperatorReprint(user.id, jobId, preview)) {
+    return { error: "SK sudah berubah atau sudah dicetak ulang. Buka kembali dari Sedang diproses." };
+  }
   return { error: null };
 }
 

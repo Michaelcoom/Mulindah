@@ -8,6 +8,7 @@ type HistoryEvent = {
   jobId?: string;
   jobRevision?: number;
   printBatch?: string;
+  printOpenedAt?: number;
   type: "payment_status" | "production_status" | "print_sk" | "print_nota" | "admin_edit";
   from?: string;
   to?: string;
@@ -19,9 +20,11 @@ type HistoryEvent = {
 export function insertHistory(event: HistoryEvent): SqlStatement {
   return {
     sql: `INSERT INTO history (id, actor_id, order_id, job_id, event_type, from_value, to_value,
-      entered_name, reason, created_at, job_revision, print_batch) VALUES ((SELECT id FROM next_history_id), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      entered_name, reason, created_at, job_revision, print_batch, print_opened_at)
+      VALUES ((SELECT id FROM next_history_id), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [event.actorId, event.orderId, event.jobId ?? null, event.type, event.from ?? null,
-      event.to ?? null, event.enteredName ?? null, event.reason ?? null, event.at, event.jobRevision ?? 0, event.printBatch ?? null],
+      event.to ?? null, event.enteredName ?? null, event.reason ?? null, event.at, event.jobRevision ?? 0, event.printBatch ?? null,
+      event.printOpenedAt ?? null],
   };
 }
 

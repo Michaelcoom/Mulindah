@@ -5,13 +5,13 @@ import { WorkSheetContent } from "@/components/work-sheet-content";
 import { requireRole } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { readOrder } from "@/lib/orders";
-import { readPrintBatch } from "@/lib/production";
+import { readOperatorReprint, readPrintBatch } from "@/lib/production";
 import { PHOTO_KEY } from "@/lib/catalog";
 
 export const metadata: Metadata = { title: "Cetak SK" };
 
 export default async function PrintJobPage({ params, searchParams }: {
-  params: Promise<{ id: string }>; searchParams: Promise<{ cetakan?: string | string[]; semua?: string }>;
+  params: Promise<{ id: string }>; searchParams: Promise<{ cetakan?: string | string[]; semua?: string; ulang?: string }>;
 }) {
   const user = await requireRole("admin", "kasir", "cetak", "photographer");
   const { id } = await params;
@@ -19,7 +19,20 @@ export default async function PrintJobPage({ params, searchParams }: {
   let operatorPrint: { id: number; name: string; opened: boolean } | undefined;
   let selected: Set<string> | undefined;
   if (user.role === "cetak") {
-    const { cetakan } = await searchParams;
+    const { cetakan, ulang } = await searchParams;
+    if (ulang === "1") {
+      const reprint = await readOperatorReprint(db, id);
+      if (!reprint) notFound();
+      const result = await readOrder(reprint.orderId);
+      const items = result?.jobs.filter((item) => item.sheetId === id);
+      if (!result || !items?.length || items.some((item) => item.catalogKey === PHOTO_KEY)) notFound();
+      return (
+        <Receipt kind="sk" id={id} orderId={reprint.orderId} operatorPrint={{ reprint }}>
+          <WorkSheetContent order={result.order} items={items} />
+          <p className="receipt-section text-center font-bold">Cetak ulang ke-{reprint.number}</p>
+        </Receipt>
+      );
+    }
     const printId = typeof cetakan === "string" ? Number(cetakan) : 0;
     if (!Number.isSafeInteger(printId) || printId < 1) notFound();
     const tickets = await readPrintBatch(db, user.id, id, printId);
