@@ -4,6 +4,34 @@ export const EDIT_PRICES = {
   "Ganti Warna Latar": 5000, Tulisan: 10000, "Ganti Latar": 15000,
   "Gabung (stitch)": 20000, "Jas/Baju": 25000, "Background/Full Latar": 25000, Scan: 5000,
 };
+export const BACKGROUND_COLORS = { Merah: "#dc2626", Biru: "#2563eb", Hijau: "#16a34a", Kuning: "#facc15", Putih: "#ffffff" };
+
+// Keep the existing string field so a single edit reads the same on old and new orders.
+const EDIT_SEPARATOR = " + ";
+const editNames = Object.keys(EDIT_PRICES) as (keyof typeof EDIT_PRICES)[];
+
+export function photoEdits(service: unknown) {
+  if (typeof service !== "string") return [];
+  const names = service.split(EDIT_SEPARATOR);
+  const selected = editNames.filter((name) => names.includes(name));
+  // Reject the entire selection if any edit is unknown or repeated.
+  return selected.length === names.length ? selected : [];
+}
+
+export function hasBackgroundEdit(edits: string[]) {
+  return edits.some((name) => name.endsWith("Latar"));
+}
+
+export function togglePhotoEdit(values: CatalogValues, name: string): CatalogValues {
+  const selected = new Set<string>(photoEdits(values.service));
+  if (selected.has(name)) selected.delete(name);
+  else selected.add(name);
+  const edits = editNames.filter((edit) => selected.has(edit));
+  const next: CatalogValues = { category: "Edit", service: edits.join(EDIT_SEPARATOR) };
+  if (hasBackgroundEdit(edits) && values.backgroundColor) next.backgroundColor = values.backgroundColor;
+  return next;
+}
+
 export const SESSION_PRICES = { "Foto Gaya": 50000, "Foto Group": 100000 };
 export const PAS_PRICES = { Express: 45000, Reguler: 30000 };
 export const PRINT_PRICES = { Express: 4000, Reguler: 3000 };
@@ -89,10 +117,17 @@ export function quotePhoto(sizes: PhotoSize[], input: Record<string, unknown>, p
     details.push({ label, value });
   }
 
-  if (category === "Edit" && pricedChoice(EDIT_PRICES, service)) {
+  if (category === "Edit") {
+    const edits = photoEdits(service);
+    if (!edits.length) return null;
     values.category = category;
-    add("service", "Edit", service);
-    return { unitPrice: EDIT_PRICES[service], specifications };
+    add("service", "Edit", edits.join(EDIT_SEPARATOR));
+    const color = input.backgroundColor;
+    if (hasBackgroundEdit(edits) && color !== undefined) {
+      if (typeof color !== "string" || !Object.hasOwn(BACKGROUND_COLORS, color)) return null;
+      add("backgroundColor", "Warna latar", color);
+    }
+    return { unitPrice: edits.reduce((sum, edit) => sum + EDIT_PRICES[edit], 0), specifications };
   }
 
   if (category === "Foto") {

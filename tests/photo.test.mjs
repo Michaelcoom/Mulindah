@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { db } from "./shop-db.mjs";
 
-const { quotePhoto, selectableSizes } = await import("../src/lib/photo.ts");
+const { quotePhoto, selectableSizes, togglePhotoEdit } = await import("../src/lib/photo.ts");
 const { createInvoice, createOrder, readOrder, readInvoice, readOrderProducts } = await import("../src/lib/orders.ts");
 const { readPhotoSizes, savePhotoSize } = await import("../src/lib/photo-sizes.ts");
 const { canReviseJob, correctInvoicePrices, correctOrder, reviseJob } = await import("../src/lib/order-corrections.ts");
@@ -47,6 +47,46 @@ test("Foto has its own services, sizes and per-unit rates", async () => {
   };
   for (const [service, prices] of Object.entries(rates)) {
     for (const [size, price] of Object.entries(prices)) assert.equal(quotePhoto(sizes, { category: "Cetak Foto", service, size }).unitPrice, price);
+  }
+});
+
+test("Foto combines edits and bills the sum once per photo, including the chosen background on the SK", async () => {
+  const latar = { category: "Edit", service: "Ganti Warna Latar", backgroundColor: "Biru" };
+  const combined = togglePhotoEdit(togglePhotoEdit(latar, "Jas/Baju"), "Tulisan");
+  const id = await create([line(combined, 2)]);
+  const { order, jobs: [job] } = await readOrder(id, undefined, true);
+  assert.equal(job.defaultPrice, 40000);
+  assert.deepEqual(job.specifications.values, combined);
+  assert.deepEqual(job.specifications.details, [
+    { label: "Edit", value: "Ganti Warna Latar + Tulisan + Jas/Baju" },
+    { label: "Warna latar", value: "Biru" },
+  ]);
+  const form = new FormData();
+  form.set("orderRevision", order.updatedAt);
+  form.set("paymentStatus", "belum_bayar");
+  form.set(`standard:${job.id}`, job.defaultPrice);
+  await createInvoice(kasir, id, form);
+  assert.equal((await readInvoice(id)).invoice.total, 80000);
+});
+
+test("Background colors apply only while a Latar edit is selected", () => {
+  for (const service of ["Ganti Warna Latar", "Ganti Latar", "Background/Full Latar"]) {
+    for (const backgroundColor of ["Merah", "Biru", "Hijau", "Kuning", "Putih"]) {
+      const values = { category: "Edit", service, backgroundColor };
+      assert.deepEqual(quotePhoto([], values).specifications.values, values);
+      const remaining = togglePhotoEdit(togglePhotoEdit(values, "Tulisan"), service);
+      assert.deepEqual(remaining, { category: "Edit", service: "Tulisan" });
+      assert.deepEqual(quotePhoto([], { ...remaining, backgroundColor }).specifications.values, remaining);
+    }
+  }
+});
+
+test("Foto rejects empty, duplicate or unknown edits and invalid background colors", async () => {
+  for (const service of ["", "Tulisan + Tulisan", "Scan + Unknown", "Tulisan + constructor"]) {
+    await assert.rejects(create([line({ category: "Edit", service })]), /foto/i);
+  }
+  for (const backgroundColor of ["Ungu", "constructor", true]) {
+    await assert.rejects(create([line({ category: "Edit", service: "Ganti Latar", backgroundColor })]), /foto/i);
   }
 });
 

@@ -3,7 +3,8 @@
 import { useId } from "react";
 import type { CatalogValues, PhotoPrint } from "@/lib/catalog";
 import { formatRupiah } from "@/lib/order-values";
-import { EDIT_PRICES, extraSessionSizes, INCLUDED_PRINTS, invoiceQuantity, PAS_PRICES, PRINT_PRICES, print4RPrice, quotePhoto, SESSION_PRICES, type PhotoSize } from "@/lib/photo";
+import { BACKGROUND_COLORS, EDIT_PRICES, extraSessionSizes, hasBackgroundEdit, INCLUDED_PRINTS, invoiceQuantity,
+  PAS_PRICES, photoEdits, PRINT_PRICES, print4RPrice, quotePhoto, SESSION_PRICES, togglePhotoEdit, type PhotoSize } from "@/lib/photo";
 
 type Choice = { label: string; price?: number; hint?: string };
 
@@ -12,19 +13,22 @@ function priced(prices: Record<string, number>): Choice[] {
 }
 
 function Choices({ title, choices, value, select }: {
-  title: string; choices: Choice[]; value: string | boolean; select: (value: string) => void;
+  title: string; choices: Choice[]; value: string | boolean | string[]; select: (value: string) => void;
 }) {
   const name = useId();
+  const multiple = Array.isArray(value);
   return (
     <fieldset className="min-w-0">
       <legend className="mb-1.5 font-semibold">{title}</legend>
       <div className={`grid gap-2 ${choices.length === 2 ? "grid-cols-2" : choices.length === 3 ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-3"}`}>
-        {choices.map(({ label, price, hint }) => (
-          <label key={label} className={`relative flex min-h-11 cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-2 text-center wrap-anywhere has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent ${value === label
-            ? "border-accent bg-accent text-white" : "border-line hover:border-accent"}`}>
-            <input type="radio" className="sr-only" name={name} required checked={value === label}
-              value={label} onChange={() => select(label)} />
-            <span className="font-semibold">{label}</span>
+        {choices.map(({ label, price, hint }, index) => (
+          <label key={label} className="relative flex min-h-11 cursor-pointer flex-col items-center justify-center rounded-lg border border-line px-1 py-2 text-center wrap-anywhere hover:border-accent has-checked:border-accent has-checked:bg-accent has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent">
+            <span className="flex items-center gap-1.5 font-semibold">
+              <input type={multiple ? "checkbox" : "radio"} className={multiple ? "size-4 shrink-0 accent-accent" : "sr-only"}
+                name={name} required={!multiple || (!value.length && index === 0)} checked={multiple ? value.includes(label) : value === label}
+                value={label} onChange={() => select(label)} />
+              {label}
+            </span>
             {hint && <span className="text-xs">{hint}</span>}
             {price != null && <span className="tabular-nums">{formatRupiah(price)}</span>}
           </label>
@@ -64,6 +68,7 @@ export function PhotoFields({ sizes, values, photoPrints, quantity, onChange }: 
   onChange: (values: CatalogValues, prints: PhotoPrint[] | undefined, quantity: string) => void;
 }) {
   const { category, service, size, speed } = values;
+  const edits = category === "Edit" ? photoEdits(service) : [];
   const session = category === "Foto";
   const printing = category === "Cetak Foto";
   const pas = session && service === "Pas Foto";
@@ -99,7 +104,26 @@ export function PhotoFields({ sizes, values, photoPrints, quantity, onChange }: 
     <div className="grid min-w-0 gap-4 text-sm">
       <Choices title="Kategori" choices={[{ label: "Edit" }, { label: "Foto" }, { label: "Cetak Foto" }]}
         value={category} select={(next) => onChange({ category: next }, undefined, "1")} />
-      {category === "Edit" && <Choices title="Jenis edit" choices={priced(EDIT_PRICES)} value={service} select={selectService} />}
+      {category === "Edit" && <Choices title="Jenis edit (bisa pilih lebih dari satu)" choices={priced(EDIT_PRICES)} value={edits}
+        select={(name) => onChange(togglePhotoEdit(values, name), undefined, quantity)} />}
+      {hasBackgroundEdit(edits) && <fieldset className="min-w-0">
+        <legend className="mb-1.5 font-semibold">Warna latar (opsional)</legend>
+        <div className="grid grid-cols-5 gap-1 sm:gap-2">
+          {Object.entries(BACKGROUND_COLORS).map(([label, color]) => (
+            <button key={label} type="button" aria-pressed={values.backgroundColor === label}
+              className="flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-line py-2 text-xs font-semibold hover:border-accent aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:text-white sm:flex-row sm:gap-2 sm:text-sm"
+              onClick={() => {
+                const next = { ...values };
+                if (next.backgroundColor === label) delete next.backgroundColor;
+                else next.backgroundColor = label;
+                onChange(next, undefined, quantity);
+              }}>
+              <span className="size-4 rounded-full border border-black/20" style={{ backgroundColor: color }} />
+              {label}
+            </button>
+          ))}
+        </div>
+      </fieldset>}
       {session && <Choices title="Jenis foto" choices={[
         { label: "Pas Foto", hint: `${INCLUDED_PRINTS} cetakan gratis` },
         { label: "Foto Gaya", hint: "Maks. 5 orang · Gratis 1 cetak 4R", price: SESSION_PRICES["Foto Gaya"] },
