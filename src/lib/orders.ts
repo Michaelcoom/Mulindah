@@ -4,12 +4,13 @@ import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { readRupiah } from "@/lib/form-values";
 import { invoiceQuantity, quotePhoto, selectableSizes, type PhotoSize } from "@/lib/photo";
 import { readPhotoSizes } from "@/lib/photo-sizes";
+import { printLayout, printPrice } from "@/lib/print-pricing";
 import { insertHistory } from "@/lib/history";
 import { cashMethod, cashStatus, PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { paymentChanges } from "@/lib/transaction-recap";
 import { hasOpenedPrint, HAS_OPENED_SK_PRINT } from "@/lib/production";
 import type { SessionUser } from "@/lib/auth";
-import { catalogProduct, choiceOptions, fieldVisible, initialProductionStatus, skipsDesign, normalizeSashModel, PHOTO_KEY, PRINT_POSITIONS, SASH_KEY, SASH_SLOTS,
+import { productConfig, minimumQuantity, type CustomField, choiceOptions, fieldVisible, initialProductionStatus, skipsDesign, normalizeSashModel, PHOTO_KEY, PRINT_POSITIONS, SASH_KEY, SASH_SLOTS,
   STAMP_COLORS, STAMP_COLOR_KEYS, type CatalogValues, type JobSpecifications, type PrintSize } from "@/lib/catalog";
 
 export type ProductType = {
@@ -18,6 +19,11 @@ export type ProductType = {
   requiresDesign: 0 | 1;
   active: 0 | 1;
   catalogKey: string | null;
+  categoryId: number;
+  category: string;
+  useDimensions: number;
+  customFields: CustomField[];
+  choiceAdditions: Record<string, string[]>;
   photoSizes?: PhotoSize[];
   unitPrice?: number | null;
   options: { id: number; name: string; active: 0 | 1; unitPrice?: number | null }[];
@@ -88,15 +94,23 @@ export class OrderInputError extends Error {}
 export async function readProductTypes(includeInactive = false, transaction?: DatabaseQueries, includePrices = false): Promise<ProductType[]> {
   const db = transaction ?? await getDatabase();
   const all = includeInactive ? 1 : 0;
-  const rows = await db.all<Omit<ProductType, "options"> & { optionId: number | null; optionName: string; optionActive: 0 | 1; optionPrice?: number | null }>(
+  const rows = await db.all<Omit<ProductType, "options" | "customFields" | "choiceAdditions"> & {
+    fields: string; additions: string; optionId: number | null; optionName: string; optionActive: 0 | 1; optionPrice?: number | null }>(
     `SELECT p.id, p.name, p.active, p.catalog_key AS catalogKey, p.requires_design AS requiresDesign,
+      c.id AS categoryId, c.name AS category, p.use_dimensions AS useDimensions, p.choice_additions AS additions,
+      (SELECT json_group_array(json_object('id', f.id, 'label', f.label, 'active', f.active, 'choices', json(f.choices)))
+        FROM product_fields f WHERE f.product_type_id = p.id AND (? OR f.active = 1)) AS fields,
       ${includePrices ? "p.unit_price AS unitPrice, opt.unit_price AS optionPrice," : ""}
       opt.id AS optionId, opt.name AS optionName, opt.active AS optionActive
-    FROM product_types p LEFT JOIN product_options opt ON opt.product_type_id = p.id AND (? OR opt.active = 1)
-    WHERE ? OR p.active = 1 ORDER BY p.id, opt.name`, all, all);
+    FROM product_types p JOIN product_categories c ON c.id = COALESCE(p.category_id, 1) LEFT JOIN product_options opt ON opt.product_type_id = p.id AND (? OR opt.active = 1)
+    WHERE ? OR p.active = 1 ORDER BY p.id, opt.name`, all, all, all);
   const types = new Map<number, ProductType>();
-  for (const { optionId, optionName, optionActive, optionPrice, ...row } of rows) {
-    if (!types.has(row.id)) types.set(row.id, { ...row, options: [] });
+  for (const { optionId, optionName, optionActive, optionPrice, fields, additions, ...row } of rows) {
+    if (!types.has(row.id)) {
+      const customFields: CustomField[] = JSON.parse(fields);
+      customFields.sort((a, b) => a.id - b.id);
+      types.set(row.id, { ...row, customFields, choiceAdditions: JSON.parse(additions), options: [] });
+    }
     if (optionId !== null) types.get(row.id)!.options.push({ id: optionId, name: optionName, active: optionActive, unitPrice: optionPrice });
   }
   return [...types.values()];
@@ -139,12 +153,14 @@ export async function listOrders(query: string, page: number, photographerId: nu
 
 export async function readOrder(id: number, transaction?: DatabaseQueries, includePrices = false): Promise<{ order: Order; jobs: Job[] } | null> {
   const db = transaction ?? await getDatabase();
-  type JobRow = Omit<Job, "specifications"> & { specifications: string };
+  type JobRow = Omit<Job, "specifications"> & { specifications: string; surcharge?: number; printRates?: string };
   const rows = await db.all<JobRow & Omit<Order, "id" | "updatedAt"> & { orderUpdatedAt: number }>(`
     SELECT o.customer_name AS customerName, o.phone_number AS phoneNumber, o.created_at AS createdAt,
       o.updated_at AS orderUpdatedAt, o.created_by AS createdBy, i.id AS invoiceId, i.effective_status AS paymentStatus,
       j.id, COALESCE(j.sheet_id, j.id) AS sheetId, p.name AS product, j.product_type_id AS productTypeId, opt.name AS "option", p.catalog_key AS catalogKey,
-      ${includePrices ? "(SELECT unit_price FROM job_unit_prices WHERE id = j.id) AS defaultPrice," : ""}
+      ${includePrices ? `(SELECT base_price FROM job_price_parts WHERE id = j.id) AS defaultPrice,
+        (SELECT extra FROM job_price_parts WHERE id = j.id) AS surcharge,
+        (SELECT json_group_object(code, unit_price) FROM print_rates WHERE product_type_id = p.id) AS printRates,` : ""}
       j.product_option_id AS optionId, j.width, j.height,
       j.dimension_unit AS unit, j.quantity, j.production_status AS productionStatus,
       CASE WHEN j.direct_to_print = 1 THEN 0 ELSE p.requires_design END AS requiresDesign,
@@ -162,11 +178,18 @@ export async function readOrder(id: number, transaction?: DatabaseQueries, inclu
   const order = { id, customerName, phoneNumber, createdAt, updatedAt: orderUpdatedAt, createdBy, invoiceId, paymentStatus };
   // An unbilled SK still needs its standard price after a size has been deactivated.
   const photoSizes = includePrices && rows.some((row) => row.catalogKey === PHOTO_KEY) ? await readPhotoSizes(db) : [];
-  const jobs = rows.flatMap(({ customerName, phoneNumber, createdAt, orderUpdatedAt, createdBy, invoiceId, paymentStatus, ...job }) => {
+  const jobs = rows.flatMap(({ customerName, phoneNumber, createdAt, orderUpdatedAt, createdBy, invoiceId, paymentStatus, surcharge, printRates, ...job }) => {
     if (job.id === null) return [];
     const specifications = readStoredJobSpecifications(job.catalogKey, job.specifications);
     if (includePrices && job.catalogKey === PHOTO_KEY && specifications.values?.category) {
       job.defaultPrice = quotePhoto(photoSizes, specifications.values, specifications.photoPrints)?.unitPrice ?? null;
+    } else if (includePrices) {
+      // Legacy Umbul-umbul orders used a per-piece price. Keep that basis until revised.
+      const canCalculate = job.catalogKey !== "umbul-umbul" || specifications.piecesPerWidth;
+      if (job.defaultPrice == null && canCalculate && printRates && printRates !== "{}") {
+        job.defaultPrice = printPrice(job.catalogKey, job, specifications.values ?? {}, JSON.parse(printRates));
+      }
+      if (job.defaultPrice != null) job.defaultPrice += surcharge ?? 0;
     }
     return [{ ...job, specifications }];
   });
@@ -175,6 +198,16 @@ export async function readOrder(id: number, transaction?: DatabaseQueries, inclu
 
 function readStoredJobSpecifications(catalogKey: string | null, raw: string): JobSpecifications {
   const specifications = JSON.parse(raw) as JobSpecifications;
+  // Map older controls for editing while preserving printed SK details.
+  const values = specifications.values;
+  if ((catalogKey === "kupon-ap" || catalogKey === "kupon-hvs") && typeof values?.perforasi === "string") {
+    values["jenis-perforasi"] = values.perforasi;
+    values.perforasi = true;
+  }
+  if (catalogKey === SASH_KEY && (values?.warna === "Hitam pita" || values?.warna === "Hitam renda")) {
+    values.hiasan ??= values.warna === "Hitam pita" ? "Pita" : "Renda";
+    values.warna = "Hitam";
+  }
   const model = specifications.values?.model;
   if (catalogKey !== SASH_KEY || typeof model !== "string") return specifications;
   const currentModel = normalizeSashModel(model);
@@ -207,9 +240,18 @@ export function validDimensions(width: number, height: number, unit: string) {
   return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 && Boolean(unit) && unit.length <= 12;
 }
 
+export function applyPrintDimensions(key: string | null, size: Pick<WorkItem, "width" | "height" | "unit">, specs: JobSpecifications) {
+  if (key !== "dtf" && key !== "umbul-umbul") return specs;
+  const layout = printLayout(key, size);
+  if (key === "dtf" && (!layout || layout.length < 50)) {
+    throw new OrderInputError("Panjang DTF minimal 50 cm. Gunakan satuan mm, cm, atau m.");
+  }
+  return key === "umbul-umbul" ? { ...specs, piecesPerWidth: layout?.across } : specs;
+}
+
 export function readJobSpecifications(product: ProductType, raw: unknown, quantity: number, previous?: JobSpecifications): JobSpecifications {
   const { catalogKey } = product;
-  const config = catalogProduct(catalogKey);
+  const config = productConfig(product);
   if (!config) return {};
   const submitted = objectValue(raw);
   const inputs = objectValue(submitted.values);
@@ -247,6 +289,7 @@ export function readJobSpecifications(product: ProductType, raw: unknown, quanti
       if (options.length === 0) continue;
       const text = readSpecText(entry, field.label);
       const selection = catalogKey === SASH_KEY && field.key === "model" ? normalizeSashModel(text) : text;
+      if (!selection && field.optional) continue;
       const selected = selection || (options.length === 1 ? options[0] : "");
       if (!options.includes(selected)) throw new OrderInputError(`Pilih ${field.label.toLowerCase()} yang tersedia.`);
       value = selected;
@@ -254,14 +297,22 @@ export function readJobSpecifications(product: ProductType, raw: unknown, quanti
       value = entry === true;
     } else {
       value = readSpecText(entry, field.label);
+      if (catalogKey === "mockup" && field.key === "ukuran" && /^40\s*[x×]\s*60(?:\s*cm)?$/i.test(value)) value = "40x60";
       if (field.kind === "integer" && value && !readNonnegativeInteger(value)) {
         throw new OrderInputError(`${field.label} harus bilangan bulat positif.`);
       }
+      if (field.kind === "integer" && value) value = String(Number(value));
+      if (field.required && !value) throw new OrderInputError(`Isi ${field.label.toLowerCase()}.`);
+      if (field.max && Number(value) > field.max) throw new OrderInputError(`${field.label} melebihi batas.`);
       if (!value) continue;
     }
     values[field.key] = value;
+    // The pricing flag belongs on the SK only. Shared details also print on the nota.
+    if (field.key === "konter") continue;
     details.push({ label: field.label, value: typeof value === "boolean" ? (value ? "Ya" : "Tidak") : value });
   }
+  const minimum = minimumQuantity(catalogKey, values);
+  if (quantity < minimum) throw new OrderInputError(`${product.name} minimal ${minimum} buku.`);
   const result: JobSpecifications = { values, details };
   if (catalogKey === SASH_KEY) {
     const slots = objectValue(submitted.sash);
@@ -326,11 +377,11 @@ export async function createOrder(user: SessionUser, customerName: string, phone
         throw new OrderInputError(`Subjenis pada item ${index + 1} tidak tersedia untuk jenis tersebut.`);
       }
 
-      const hasDimensions = !product.catalogKey || catalogProduct(product.catalogKey)?.dimensions === "standard";
+      const hasDimensions = productConfig(product)?.dimensions === "standard";
       if (hasDimensions && !validDimensions(item.width, item.height, item.unit)) {
         throw new OrderInputError(`Isi panjang, lebar, dan satuan untuk item ${index + 1}.`);
       }
-      const specifications = readJobSpecifications(product, item.specifications, item.quantity);
+      const specifications = applyPrintDimensions(product.catalogKey, item, readJobSpecifications(product, item.specifications, item.quantity));
       const direct = product.requiresDesign === 0 || skipsDesign(specifications.values ?? {});
       const status = initialProductionStatus(product.catalogKey, direct, specifications);
       return [

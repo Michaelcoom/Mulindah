@@ -19,7 +19,7 @@ import { deletionVersion } from "@/lib/order-deletion";
 import { variantField } from "@/lib/stock-values";
 import { DeleteOrderButton } from "./delete-order-button";
 import { PhotoPrint } from "./photo-print";
-import { invoiceQuantity } from "@/lib/photo";
+import { hasCombinedPrice, invoiceQuantity } from "@/lib/photo";
 
 export const metadata: Metadata = { title: "Detail pesanan" };
 
@@ -47,7 +47,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
     const variant = job.catalogKey === PHOTO_KEY ? job.specifications.details?.map(({ label, value }) =>
       label === "Jumlah orang" ? `${value} orang` : label === "Edit" || label === "Cetak Foto" ? `${label} ${value}` : value).join(" · ")
       : field && String(job.specifications.values?.[field] ?? "");
-    return { id, sheetId, product, option, variant, quantity, combined: quantity !== job.quantity, price: billing?.prices.get(id),
+    const pieces = job.specifications.piecesPerWidth ? job.quantity : undefined;
+    return { id, sheetId, product, option, variant, quantity, pieces, combined: hasCombinedPrice(job.specifications), price: billing?.prices.get(id),
       defaultPrice: billing ? undefined : job.defaultPrice, item: lines.length > 1 ? lines.indexOf(job) + 1 : null };
   });
 
@@ -138,7 +139,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                       {(canManageNota || user.role === "photographer") && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           {price !== undefined && <p className="text-sm text-muted">
-                            {invoiceJobs[index].combined ? "Total semua ukuran" : `${formatRupiah(price)} per unit`} · <strong className="text-ink">{formatRupiah(price * invoiceJobs[index].quantity)}</strong>
+                            {invoiceJobs[index].combined ? "Total semua ukuran" : invoiceJobs[index].pieces
+                              ? `${invoiceJobs[index].quantity} bentang × ${formatRupiah(price)}` : `${formatRupiah(price)} per unit`} · <strong className="text-ink">{formatRupiah(price * invoiceJobs[index].quantity)}</strong>
                           </p>}
                           {job.sheetId === job.id && <Link className="text-sm font-semibold text-accent hover:underline" href={`/sk/${job.sheetId}/cetak`}>Pratinjau SK</Link>}
                         </div>

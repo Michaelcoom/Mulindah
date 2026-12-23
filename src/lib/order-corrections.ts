@@ -4,11 +4,11 @@ import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { formText, readRupiah, validCustomerName, validPhoneNumber } from "@/lib/form-values";
 import { insertHistory, recordHistory } from "@/lib/history";
 import { cashMethod, cashStatus, isApproved, isSettled, PAYMENT_METHOD, PRODUCTION_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
-import { discountedTotal, OrderInputError, readInvoice, readInvoicePrices, readJobSpecifications, readNonnegativeInteger, readOrder, readOrderProducts, validDimensions, type Job, type ProductType } from "@/lib/orders";
+import { applyPrintDimensions, discountedTotal, OrderInputError, readInvoice, readInvoicePrices, readJobSpecifications, readNonnegativeInteger, readOrder, readOrderProducts, validDimensions, type Job, type ProductType } from "@/lib/orders";
 import { isUsername } from "@/lib/password";
 import { deletePickupFiles, queuePickupFileDeletion } from "@/lib/production-files";
 import { paymentChanges } from "@/lib/transaction-recap";
-import { catalogProduct, initialProductionStatus, skipsDesign, PHOTO_KEY } from "@/lib/catalog";
+import { productConfig, minimumQuantity, initialProductionStatus, skipsDesign, PHOTO_KEY } from "@/lib/catalog";
 import type { SessionUser } from "@/lib/auth";
 import { isFinished, syncFinishedStock } from "@/lib/stock-completion";
 import { invoiceQuantity } from "@/lib/photo";
@@ -61,7 +61,7 @@ function readJobEdit(job: Job, form: FormData, products: ProductType[]) {
   }
 
   const typeChanged = type.id !== job.productTypeId;
-  const config = catalogProduct(type.catalogKey);
+  const config = productConfig(type);
   const hasDimensions = typeChanged ? !config || config.dimensions === "standard" : job.hasDimensions === 1;
   const width = hasDimensions ? Number(formText(field("width"))) : 1;
   const height = hasDimensions ? Number(formText(field("height"))) : 1;
@@ -78,9 +78,16 @@ function readJobEdit(job: Job, form: FormData, products: ProductType[]) {
     try { submitted = JSON.parse(rawSpecifications); } catch { throw new OrderInputError("Spesifikasi item tidak valid."); }
   }
   const validatePhoto = type.catalogKey === PHOTO_KEY && !hasDimensions;
-  const specifications = typeChanged || rawSpecifications || validatePhoto
+  let specifications = typeChanged || rawSpecifications || validatePhoto
     ? readJobSpecifications(type, submitted, quantity, typeChanged ? undefined : job.specifications)
     : job.specifications;
+  if (typeChanged || rawSpecifications || width !== job.width || height !== job.height || unit !== job.unit || quantity !== job.quantity) {
+    specifications = applyPrintDimensions(type.catalogKey, { width, height, unit }, specifications);
+  }
+  if (!typeChanged && !rawSpecifications && quantity !== job.quantity) {
+    const minimum = minimumQuantity(type.catalogKey, specifications.values ?? {});
+    if (quantity < minimum) throw new OrderInputError(`${type.name} minimal ${minimum} buku.`);
+  }
   const direct = type.requiresDesign === 0 || skipsDesign(specifications.values ?? {});
   return { job, type, option, width, height, unit, quantity, notes, specifications, hasDimensions, direct };
 }

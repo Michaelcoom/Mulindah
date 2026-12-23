@@ -2,6 +2,7 @@
 
 import { choiceOptions, fieldVisible, PRINT_POSITIONS, STAMP_COLORS, STAMP_COLOR_KEYS, type CatalogField, type CatalogValues, type PrintSize } from "@/lib/catalog";
 import { SearchPicker } from "./search-picker";
+import { printLayout } from "@/lib/print-pricing";
 
 export function CatalogFields({ fields, values, onChange, required = true }: {
   fields: readonly CatalogField[]; values: CatalogValues; onChange: (values: CatalogValues) => void; required?: boolean;
@@ -45,8 +46,9 @@ export function CatalogFields({ fields, values, onChange, required = true }: {
     if (field.kind === "choice") {
       const options = choiceOptions(field, values);
       if (!options.length) return null;
-      return <SearchPicker key={field.key} label={field.label} required={required} value={typeof value === "string" ? value : options.length === 1 ? options[0] : ""}
-        options={options.map((option) => ({ value: option, label: option }))} onChange={(selected) => update(field, selected)} />;
+      return <SearchPicker key={field.key} label={field.label} required={required && !field.optional} value={typeof value === "string" ? value : options.length === 1 ? options[0] : ""}
+        options={[...(field.optional ? [{ value: "", label: "Tanpa rincian" }] : []),
+          ...options.map((option) => ({ value: option, label: option }))]} onChange={(selected) => update(field, selected)} />;
     }
     if (field.kind === "check") {
       return (
@@ -59,11 +61,28 @@ export function CatalogFields({ fields, values, onChange, required = true }: {
     return (
       <label key={field.key} className="grid gap-1.5 text-sm font-semibold">
         {field.label}
-        <input className="field-control" type={field.kind === "integer" ? "number" : "text"} min={1} step={1}
+        <input className="field-control" type={field.kind === "integer" ? "number" : "text"} min={1} step={1} max={field.max} required={required && field.required}
           maxLength={160} value={typeof value === "string" ? value : ""} onChange={(event) => update(field, event.target.value)} />
       </label>
     );
   });
+}
+
+export function PrintLayoutHint({ catalogKey, width, height, unit, quantity }: {
+  catalogKey: string | null; width: string; height: string; unit: string; quantity: string;
+}) {
+  if (!catalogKey || !["baliho", "one-way", "albatros", "backlite", "umbul-umbul", "dtf"].includes(catalogKey)) return null;
+  const layout = printLayout(catalogKey, { width: Number(width), height: Number(height), unit });
+  let hint = "Gunakan satuan mm, cm, atau m. Lebar bahan dipilih otomatis.";
+  if (catalogKey === "dtf") hint = "Panjang minimal 50 cm. Gunakan satuan mm, cm, atau m.";
+  else if (layout) {
+    hint = catalogKey === "umbul-umbul"
+      ? `Bahan L150 muat ${layout.across} buah per bentang. ${Number(quantity) > 0 ? `Ditagih ${Math.ceil(Number(quantity) / layout.across)} bentang.` : ""}`
+      : `Bahan L${layout.roll} · Panjang untuk perhitungan harga ${layout.length} cm.`;
+  } else if (Number(width) > 0 && Number(height) > 0) {
+    hint = "Periksa lebar dan satuan (mm, cm, m). Jika melebihi lebar bahan, Kasir mengisi harga secara manual.";
+  }
+  return <p className="mt-2 text-sm text-muted" aria-live="polite">{hint}</p>;
 }
 
 export function SizeFields({ width, height, unit, update, required }: {

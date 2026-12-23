@@ -8,7 +8,7 @@ import type { Invoice, Job, PendingReturn } from "@/lib/orders";
 import { printReceipt } from "./print-receipt";
 
 type InvoiceJob = Pick<Job, "id" | "sheetId" | "product" | "option" | "quantity" | "defaultPrice"> & {
-  price?: number; variant?: string; item: number | null; combined: boolean;
+  price?: number; variant?: string; item: number | null; combined: boolean; pieces?: number;
 };
 
 function usePricing(jobs: InvoiceJob[], savedDiscount = 0) {
@@ -45,7 +45,7 @@ function PriceFields({ jobs, pricing }: { jobs: InvoiceJob[]; pricing: ReturnTyp
         const preset = job.defaultPrice;
         const special = preset != null && pricing.overrides[job.id] !== undefined;
         const product = [job.product, job.option, job.variant].filter(Boolean).join(" · ");
-        const label = `${job.combined ? "Harga semua ukuran" : "Harga satuan"} ${product} (Rp)`;
+        const label = `${job.combined ? "Harga semua ukuran" : job.pieces ? "Harga per bentang" : "Harga satuan"} ${product} (Rp)`;
         return (
           <div key={job.id} className="grid min-w-0 gap-1.5 text-sm font-semibold">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -57,7 +57,8 @@ function PriceFields({ jobs, pricing }: { jobs: InvoiceJob[]; pricing: ReturnTyp
                 </button>
               )}
             </div>
-            <span className="font-normal text-muted">{job.sheetId}{job.item && ` · Item ${job.item}`}{!job.combined && ` · ${job.quantity} unit`}</span>
+            <span className="font-normal text-muted">{job.sheetId}{job.item && ` · Item ${job.item}`}
+              {job.pieces ? ` · ${job.pieces} buah · ${job.quantity} bentang` : !job.combined && ` · ${job.quantity} unit`}</span>
             {preset != null && !special ? (
               <div className="flex flex-wrap justify-between gap-2 rounded-lg bg-surface px-3 py-2.5 tabular-nums">
                 <input type="hidden" name={`standard:${job.id}`} value={preset} />
@@ -67,6 +68,7 @@ function PriceFields({ jobs, pricing }: { jobs: InvoiceJob[]; pricing: ReturnTyp
             ) : (
               <>
                 <RupiahInput aria-label={label} name={`price:${job.id}`} required autoFocus={special} selectOnFocus={special}
+                  placeholder={preset == null ? "Harga belum diatur" : undefined}
                   value={prices[job.id]} onValueChange={(value) => changePrice(job, value)} />
                 {special && <span className="font-normal text-muted">Harga standar {formatRupiah(preset)}. Perubahan hanya untuk nota ini.</span>}
               </>

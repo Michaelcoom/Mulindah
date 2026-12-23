@@ -1,9 +1,10 @@
-﻿"use client";
+"use client";
 
 import { useState } from "react";
-import { blankPrintSizes, CatalogFields, SablonSizes, SizeFields } from "@/components/catalog-fields";
+import { blankPrintSizes, CatalogFields, PrintLayoutHint, SablonSizes, SizeFields } from "@/components/catalog-fields";
+import { printLayout } from "@/lib/print-pricing";
 import { SearchPicker } from "@/components/search-picker";
-import { catalogProduct, PHOTO_KEY, SASH_HINTS, SASH_SLOTS, SASH_KEY, type JobSpecifications } from "@/lib/catalog";
+import { productConfig, minimumQuantity, PHOTO_KEY, SASH_HINTS, SASH_SLOTS, SASH_KEY, type JobSpecifications } from "@/lib/catalog";
 import { PhotoFields } from "@/components/photo-fields";
 import { RupiahInput } from "@/components/rupiah-input";
 import { hasCombinedPrice, quotePhoto, selectableSizes } from "@/lib/photo";
@@ -17,18 +18,21 @@ export function ProductFields({ job, products, billing }: { job: Job; products: 
   const [changed, setChanged] = useState(false);
   const [quantity, setQuantity] = useState(String(job.quantity));
   const type = products.find((item) => item.id === productId);
-  const config = catalogProduct(type?.catalogKey ?? null);
+  const config = productConfig(type);
+  const minimum = !changed && quantity === String(job.quantity) ? 1 : minimumQuantity(type?.catalogKey ?? null, specifications.values ?? {});
   const hasDimensions = productId === job.productTypeId ? job.hasDimensions === 1 : !config || config.dimensions === "standard";
   const photo = type?.catalogKey === PHOTO_KEY && !hasDimensions;
   const photoSizes = selectableSizes(type?.photoSizes ?? [], productId === job.productTypeId ? job.specifications : undefined);
   const quote = photo && changed ? quotePhoto(photoSizes, specifications.values ?? {}, specifications.photoPrints) : null;
   const originalRate = quote && job.catalogKey === PHOTO_KEY ? quotePhoto(photoSizes, job.specifications.values ?? {}, job.specifications.photoPrints)?.unitPrice : null;
   const combined = hasCombinedPrice(specifications);
+  const perWidth = type?.catalogKey === "umbul-umbul" &&
+    printLayout(type.catalogKey, { width: Number(size.width), height: Number(size.height), unit: size.unit })?.across;
   const price = quote && (originalRate !== quote.unitPrice || combined !== hasCombinedPrice(job.specifications)) ? quote.unitPrice : billing?.price;
   const options = type?.options.filter((option) => option.active || option.id === job.optionId) ?? [];
   const productOptions = products.filter((item) => item.active || item.id === job.productTypeId).map((item) => ({
     value: String(item.id), label: item.name + (item.active ? "" : " (nonaktif)"),
-    group: catalogProduct(item.catalogKey)?.group ?? "Lainnya",
+    group: item.category,
   })).sort((left, right) => left.group.localeCompare(right.group, "id") || left.label.localeCompare(right.label, "id"));
 
   function updateSpecifications(next: JobSpecifications) {
@@ -65,7 +69,7 @@ export function ProductFields({ job, products, billing }: { job: Job; products: 
           ]} onChange={(value) => setOptionId(value ? Number(value) : null)} />
         )}
         <CatalogFields fields={config?.fields ?? []} values={specifications.values ?? {}}
-          required={changed || Boolean(job.specifications.values && (type?.catalogKey !== "stempel" || specifications.values?.warna1))}
+          required={changed}
           onChange={(values) => updateSpecifications({ ...specifications, values })} />
       </div>
       {photo && <>
@@ -81,6 +85,7 @@ export function ProductFields({ job, products, billing }: { job: Job; products: 
           <SizeFields {...size} required update={(fields) => setSize({ ...size, ...fields })} />
         </div>
       )}
+      {hasDimensions && type && <PrintLayoutHint catalogKey={type.catalogKey} {...size} quantity={quantity} />}
       {config?.dimensions === "positions" && (
         <SablonSizes sizes={specifications.sizes?.length ? specifications.sizes : blankPrintSizes()}
           onChange={(sizes) => updateSpecifications({ ...specifications, sizes })} />
@@ -97,14 +102,15 @@ export function ProductFields({ job, products, billing }: { job: Job; products: 
         </div>
       )}
       <div className="mt-3 flex flex-wrap items-start gap-3">
-        {!photo && <label className="grid w-40 gap-1.5 text-sm font-semibold">Jumlah
-          <input className="field-control" type="number" name={`${job.id}:quantity`} required min={1} step={1} value={quantity}
+        {!photo && <label className="grid w-40 gap-1.5 text-sm font-semibold">Jumlah {minimum > 1 && `(min. ${minimum} buku)`}
+          <input className="field-control" type="number" name={`${job.id}:quantity`} required min={minimum} step={1} value={quantity}
             onChange={(event) => setQuantity(event.target.value)} />
         </label>}
         <label className="grid min-w-48 flex-1 gap-1.5 text-sm font-semibold">Catatan
           <textarea className="field-control" name={`${job.id}:notes`} rows={2} maxLength={1000} defaultValue={job.notes} />
         </label>
-        {billing && <label className="grid gap-1.5 text-sm font-semibold">{combined ? "Harga semua ukuran (Rp)" : "Harga satuan (Rp)"}
+        {billing && <label className="grid gap-1.5 text-sm font-semibold">{combined ? "Harga semua ukuran (Rp)"
+          : perWidth ? "Harga per bentang (Rp)" : "Harga satuan (Rp)"}
           <RupiahInput key={price} name={`${job.id}:price`} required defaultValue={price} />
         </label>}
       </div>

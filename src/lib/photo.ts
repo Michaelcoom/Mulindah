@@ -82,6 +82,7 @@ export function hasCombinedPrice({ values, photoPrints }: JobSpecifications) {
 }
 
 export function invoiceQuantity({ specifications, quantity }: { specifications: JobSpecifications; quantity: number }) {
+  if (specifications.piecesPerWidth) return Math.ceil(quantity / specifications.piecesPerWidth);
   return hasCombinedPrice(specifications) ? 1 : quantity;
 }
 

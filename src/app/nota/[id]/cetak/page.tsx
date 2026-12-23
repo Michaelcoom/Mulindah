@@ -37,7 +37,8 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
               {job.hasDimensions === 1 && <p>{formatSize(job.width, job.height, job.unit)}</p>}
               {(job.specifications.details ?? []).map(({ label, value }) => <p key={label}>{label} {value}</p>)}
               <div className="receipt-row">
-                <span>{quantity !== job.quantity ? `${job.quantity} lembar` : `${quantity} × ${price === undefined ? "—" : formatRupiah(price)}`}</span>
+                <span>{job.specifications.piecesPerWidth ? `${job.quantity} buah · ${quantity} bentang`
+                  : quantity !== job.quantity ? `${job.quantity} lembar` : `${quantity} × ${price === undefined ? "—" : formatRupiah(price)}`}</span>
                 <strong>{price === undefined ? "—" : formatRupiah(price * quantity)}</strong>
               </div>
             </li>

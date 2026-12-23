@@ -5,12 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { saveOrder, type OrderFormState } from "@/app/pesanan/actions";
 import { FileUploadProgress } from "@/components/upload-progress";
-import { blankPrintSizes, CatalogFields, SablonSizes, SizeFields } from "@/components/catalog-fields";
+import { blankPrintSizes, CatalogFields, PrintLayoutHint, SablonSizes, SizeFields } from "@/components/catalog-fields";
 import { SearchPicker } from "@/components/search-picker";
 import { PhotoFields } from "@/components/photo-fields";
 import { formatRupiah } from "@/lib/order-values";
 import { invoiceQuantity, quotePhoto, type PhotoSize } from "@/lib/photo";
-import { catalogProduct, skipsDesign, isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS, type CatalogValues, type PhotoPrint, type PrintSize, type SashSlot } from "@/lib/catalog";
+import { productConfig, minimumQuantity, skipsDesign, isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS, type CatalogValues, type PhotoPrint, type PrintSize, type SashSlot } from "@/lib/catalog";
 import { selectUploadFiles, uploadJobs, validateUploadFiles, type SelectedFile, type UploadProgress } from "@/lib/job-upload";
 import type { ProductType } from "@/lib/orders";
 import { SashFields, type SashImages } from "./sash-fields";
@@ -50,7 +50,7 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
   const nextKey = useRef(2);
   const [state, action, pending] = useActionState(submitOrder, { error: null });
   const productChoices = useMemo(() => products.map((product) => ({
-    value: String(product.id), label: product.name, group: catalogProduct(product.catalogKey)?.group ?? "Lainnya",
+    value: String(product.id), label: product.name, group: product.category,
   })).sort((left, right) => left.group.localeCompare(right.group, "id") || left.label.localeCompare(right.label, "id")), [products]);
 
   async function submitOrder(previous: OrderFormState, form: FormData): Promise<OrderFormState> {
@@ -128,8 +128,9 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
         {items.map((item, index) => {
           const product = products.find((product) => String(product.id) === item.productTypeId);
           const options = product?.options ?? [];
-          const config = catalogProduct(product?.catalogKey ?? null);
+          const config = productConfig(product);
           const photo = product?.catalogKey === PHOTO_KEY;
+          const minimum = minimumQuantity(product?.catalogKey ?? null, item.specifications.values);
           const direct = product?.requiresDesign === 0 || skipsDesign(item.specifications.values);
           return (
             <fieldset key={item.key} aria-label={`Item ${index + 1}`} className="min-w-0 px-4 py-4 sm:px-6">
@@ -150,7 +151,7 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
                   <SearchPicker label="Jenis" options={productChoices} value={item.productTypeId} required onChange={(productTypeId) => {
                     if (productTypeId === item.productTypeId) return;
                     const next = products.find((option) => String(option.id) === productTypeId);
-                    const sizes = catalogProduct(next?.catalogKey ?? null)?.dimensions === "positions" ? blankPrintSizes() : [];
+                    const sizes = productConfig(next)?.dimensions === "positions" ? blankPrintSizes() : [];
                     updateItem(item.key, { productTypeId, optionId: "", photos: [], sashImages: {}, width: "", height: "", unit: "cm",
                       specifications: { values: {}, sash: {}, sizes, photoPrints: undefined } });
                   }} />
@@ -168,11 +169,12 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
                   {product && (!config || config.dimensions === "standard") &&
                     <SizeFields {...item} required update={(fields) => updateItem(item.key, fields)} />}
                   <label className="grid gap-1.5 text-sm font-semibold">
-                    Jumlah
-                    <input className="field-control" type="number" inputMode="numeric" min="1" step="1" required value={item.quantity}
+                    Jumlah {minimum > 1 && `(min. ${minimum} buku)`}
+                    <input className="field-control" type="number" inputMode="numeric" min={minimum} step="1" required value={item.quantity}
                       onChange={(event) => updateItem(item.key, { quantity: event.target.value })} />
                   </label>
                 </div>
+                {product && <PrintLayoutHint catalogKey={product.catalogKey} width={item.width} height={item.height} unit={item.unit} quantity={item.quantity} />}
                 {config?.dimensions === "positions" && <SablonSizes sizes={item.specifications.sizes.length ? item.specifications.sizes : blankPrintSizes()}
                   onChange={(sizes) => updateItem(item.key, { specifications: { ...item.specifications, sizes } })} />}
               </>}
