@@ -207,6 +207,12 @@ export function rateOptions(field: CatalogField): readonly string[] | undefined 
   return "by" in field.options ? [...new Set(Object.values(field.options.values).flat())] : field.options;
 }
 
+// Prices match on the stored text, so the form preview needs the same normalization.
+export function normalizeFieldText(catalogKey: string | null, field: CatalogField, value: string) {
+  if (catalogKey === "mockup" && field.key === "ukuran" && /^40\s*[x×]\s*60(?:\s*cm)?$/i.test(value)) return "40x60";
+  return field.kind === "integer" && /^\d+$/.test(value) ? String(Number(value)) : value;
+}
+
 export function skipsDesign(values: CatalogValues) {
   return values["status-desain"] === "Desain Jadi" || values["status-desain"] === "Konter";
 }

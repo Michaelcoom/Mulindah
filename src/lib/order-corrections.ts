@@ -3,7 +3,7 @@ import "server-only";
 import { getDatabase, type DatabaseQueries } from "@/lib/db";
 import { formText, readRupiah, validCustomerName, validPhoneNumber } from "@/lib/form-values";
 import { insertHistory, recordHistory } from "@/lib/history";
-import { cashMethod, cashStatus, isApproved, isSettled, PAYMENT_METHOD, PRODUCTION_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
+import { cashMethod, cashStatus, isApproved, isSettled, lineTotal, PAYMENT_METHOD, PRODUCTION_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { applyPrintDimensions, discountedTotal, OrderInputError, readInvoice, readInvoicePrices, readJobSpecifications, readNonnegativeInteger, readOrder, readOrderProducts, validDimensions, type Job, type ProductType } from "@/lib/orders";
 import { isUsername } from "@/lib/password";
 import { deletePickupFiles, queuePickupFileDeletion } from "@/lib/production-files";
@@ -206,7 +206,9 @@ export async function correctInvoicePrices(actorId: number, orderId: number, for
     checkRevision(form.get("orderRevision"), result.order.updatedAt);
     const { items, total, discount } = readInvoicePrices(result.jobs, form);
     const changed = items.filter((item) => prices.get(item.id) !== item.price);
-    if (!changed.length && discount === invoice.discount) {
+    // An untouched older nota submits its exact discount, before rounding.
+    const sameDiscount = discount === invoice.discount || readNonnegativeInteger(form.get("discount") ?? "0") === invoice.discount;
+    if (!changed.length && sameDiscount) {
       if (form.get("intent") === "print") return { id: invoice.id, revision: invoice.updatedAt };
       throw new OrderInputError("Belum ada perubahan harga.");
     }
@@ -227,7 +229,7 @@ export async function correctInvoicePrices(actorId: number, orderId: number, for
           from: JSON.stringify({ price: prices.get(id) ?? null }), to: JSON.stringify({ price }) }),
       ]),
       {
-        sql: `UPDATE invoices SET discount_amount = ?, total_amount = ?, paid_amount = ?, excess_paid = ?, payment_status = ?,
+        sql: `UPDATE invoices SET rounded = 1, discount_amount = ?, total_amount = ?, paid_amount = ?, excess_paid = ?, payment_status = ?,
           bon_spesial = ?, updated_at = ? WHERE id = ?`,
         args: [discount, total, Math.min(paid, total), Math.max(0, paid - total), cashStatus(status, paid),
           Number(status === "bon_spesial"), at, invoice.id],
@@ -283,8 +285,11 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
 
     const products = await readOrderProducts("admin", true, db);
     const lines = jobs.map((job) => readCorrection(job, form, products, Boolean(invoice)));
-    const subtotal = lines.reduce((sum, line) => sum + invoiceQuantity(line) * (line.price ?? 0), 0);
-    const total = discountedTotal(subtotal, invoice?.discount ?? 0);
+    const subtotal = lines.reduce((sum, line) => sum + lineTotal(line.price ?? 0, invoiceQuantity(line)), 0);
+    // Corrections that leave the prices alone must not round a nota already issued.
+    const repriced = lines.some((line) => line.price !== billing?.prices.get(line.job.id) || invoiceQuantity(line) !== invoiceQuantity(line.job));
+    const total = invoice && !repriced ? invoice.total : discountedTotal(subtotal, invoice?.discount ?? 0);
+    const discount = repriced ? subtotal - total : invoice?.discount ?? 0;
     const payment = invoice ? readCorrectedPayment(form, total, invoice.paymentStatus, invoice.paymentMethod, invoice.paid) : null;
     const paymentStatus = payment?.status ?? null;
     if (paymentStatus === "hutang" && invoice?.paid) {
@@ -339,10 +344,11 @@ export async function correctOrder(actorId: number, orderId: number, form: FormD
       if (invoice && price !== null && price !== oldPrice) await db.run(upsertPrice, invoice.id, job.id, orderId, price);
     }
 
+    if (invoice && repriced) await db.run("UPDATE invoices SET rounded = 1, discount_amount = ? WHERE id = ?", discount, invoice.id);
     if (invoice && payment) {
       const statusChanged = payment.status !== invoice.paymentStatus;
-      const detailChanged = await logCorrection(db, context, { total: invoice.total, paid: invoice.paid, method: invoice.paymentMethod },
-        { total: payment.total, paid: payment.paid, method: payment.method });
+      const detailChanged = await logCorrection(db, context, { total: invoice.total, discount: invoice.discount, paid: invoice.paid, method: invoice.paymentMethod },
+        { total: payment.total, discount, paid: payment.paid, method: payment.method });
       if (statusChanged) {
         await recordHistory(db, { ...context, type: "payment_status", from: invoice.paymentStatus, to: payment.status });
       }

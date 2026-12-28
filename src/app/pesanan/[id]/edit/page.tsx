@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { requireRole } from "@/lib/auth";
+import { withPriceLists } from "@/lib/price-list";
 import { canReviseJob } from "@/lib/order-corrections";
 import { readNonnegativeInteger, readOrder, readOrderProducts } from "@/lib/orders";
 import { EditJobForm } from "./edit-job-form";
@@ -13,7 +14,7 @@ export default async function EditJobPage({ params, searchParams }: {
   const orderId = readNonnegativeInteger((await params).id);
   const { sk } = await searchParams;
   if (!orderId || !sk) notFound();
-  const [result, products] = await Promise.all([readOrder(orderId), readOrderProducts(user.role, true)]);
+  const [result, products] = await Promise.all([readOrder(orderId), readOrderProducts(user.role, true).then(withPriceLists)]);
   const job = result?.jobs.find((item) => item.id === sk);
   if (!result || !job || !canReviseJob(user, result.order.createdBy, job)) notFound();
   return (

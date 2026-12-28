@@ -12,9 +12,11 @@ function centimetres(value: number, unit: string) {
 }
 
 export function printLayout(key: string | null, size: Size) {
-  const width = centimetres(size.width, size.unit);
-  const length = centimetres(size.height, size.unit);
+  let width = centimetres(size.width, size.unit);
+  let length = centimetres(size.height, size.unit);
   if (!width || !length) return null;
+  // These always run their shorter side across the roll, whichever way the size was entered.
+  if ((key === "baliho" || key === "one-way" || key === "backlite") && width > length) [width, length] = [length, width];
   if (key === "dtf") return { length, roll: null, across: 1 };
   if (key === "umbul-umbul") {
     const across = Math.floor(150 / width);
@@ -38,6 +40,14 @@ export function printPrice(key: string | null, size: Size & { quantity: number }
   if (key === "bordir") {
     const tier = size.quantity >= 50 ? "50" : size.quantity >= 10 ? "10" : "1";
     return amount(tier, Number(values.tusuk));
+  }
+  if (key === "oracal") {
+    const width = centimetres(size.width, size.unit);
+    const length = centimetres(size.height, size.unit);
+    if (!width || !length) return null;
+    const area = Number((width * length).toPrecision(15));
+    const tier = [5000, 2000, 500, 200, 0].find((minimum) => area >= minimum);
+    return amount(`${tier}-${size.quantity > 5 && tier !== 5000 ? 6 : 1}`, area);
   }
   const layout = printLayout(key, size);
   if (!layout) return null;

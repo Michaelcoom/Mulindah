@@ -8,7 +8,9 @@ import { FileUploadProgress } from "@/components/upload-progress";
 import { blankPrintSizes, CatalogFields, PrintLayoutHint, SablonSizes, SizeFields } from "@/components/catalog-fields";
 import { SearchPicker } from "@/components/search-picker";
 import { PhotoFields } from "@/components/photo-fields";
-import { formatRupiah } from "@/lib/order-values";
+import { ItemPrice } from "@/components/item-price";
+import { quoteItem } from "@/lib/item-price";
+import { formatRupiah, lineTotal } from "@/lib/order-values";
 import { invoiceQuantity, quotePhoto, type PhotoSize } from "@/lib/photo";
 import { productConfig, minimumQuantity, skipsDesign, isSideSashModel, PHOTO_KEY, SASH_KEY, SASH_SLOTS, type CatalogValues, type PhotoPrint, type PrintSize, type SashSlot } from "@/lib/catalog";
 import { selectUploadFiles, uploadJobs, validateUploadFiles, type SelectedFile, type UploadProgress } from "@/lib/job-upload";
@@ -31,9 +33,14 @@ function photoOrderTotal(items: Item[], sizes: PhotoSize[]) {
   for (const { specifications, quantity } of items) {
     const quote = quotePhoto(sizes, specifications.values, specifications.photoPrints);
     if (!quote || !/^\d+$/.test(quantity) || Number(quantity) < 1) return null;
-    total += quote.unitPrice * invoiceQuantity({ specifications, quantity: Number(quantity) });
+    total += lineTotal(quote.unitPrice, invoiceQuantity({ specifications, quantity: Number(quantity) }));
   }
   return Number.isSafeInteger(total) ? total : null;
+}
+
+function itemQuote(item: Item, products: ProductType[]) {
+  const product = products.find((entry) => String(entry.id) === item.productTypeId);
+  return product ? quoteItem(product, { ...item, values: item.specifications.values }) : null;
 }
 
 export function OrderForm({ products, requestKey }: { products: ProductType[]; requestKey: string }) {
@@ -44,6 +51,9 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
   const photoOrder = products.length === 1 && products[0].catalogKey === PHOTO_KEY;
   const [items, setItems] = useState(() => [{ ...blankItem(1), productTypeId: defaultProductId }]);
   const photoTotal = photoOrder ? photoOrderTotal(items, products[0].photoSizes ?? []) : null;
+  const quotes = photoOrder ? [] : items.map((item) => itemQuote(item, products));
+  const orderTotal = quotes.length > 1 && quotes.every((quote) => quote !== null)
+    ? quotes.reduce((sum, quote) => sum + quote.total, 0) : null;
   const [savedId, setSavedId] = useState<number | null>(null);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   const saved = useRef<{ id: number; jobIds: string[] } | null>(null);
@@ -177,6 +187,7 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
                 {product && <PrintLayoutHint catalogKey={product.catalogKey} width={item.width} height={item.height} unit={item.unit} quantity={item.quantity} />}
                 {config?.dimensions === "positions" && <SablonSizes sizes={item.specifications.sizes.length ? item.specifications.sizes : blankPrintSizes()}
                   onChange={(sizes) => updateItem(item.key, { specifications: { ...item.specifications, sizes } })} />}
+                {product && <ItemPrice quote={quotes[index]} />}
               </>}
               <label className="mt-3 grid gap-1.5 text-sm font-semibold">
                 Catatan
@@ -198,6 +209,9 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
             </fieldset>
           );
         })}
+        {orderTotal !== null && <p className="px-4 py-4 text-right text-lg font-bold tabular-nums sm:px-6" aria-live="polite">
+          Total {formatRupiah(orderTotal)}
+        </p>}
         {photoOrder && <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
           <button type="button" className="action-secondary" onClick={addItem}>Tambah item</button>
           {photoTotal !== null &&

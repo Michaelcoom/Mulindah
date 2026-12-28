@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 import { RupiahInput } from "@/components/rupiah-input";
 import { saveInvoice, saveInvoicePrices, savePayment } from "@/app/pesanan/actions";
-import { formatRupiah, paymentMethods, PAYMENT_STATUS, type PaymentStatus } from "@/lib/order-values";
+import { formatRupiah, lineTotal, paymentMethods, roundRupiah, PAYMENT_STATUS, type PaymentStatus } from "@/lib/order-values";
 import type { Invoice, Job, PendingReturn } from "@/lib/orders";
 import { printReceipt } from "./print-receipt";
 
@@ -11,18 +11,24 @@ type InvoiceJob = Pick<Job, "id" | "sheetId" | "product" | "option" | "quantity"
   price?: number; variant?: string; item: number | null; combined: boolean; pieces?: number;
 };
 
-function usePricing(jobs: InvoiceJob[], savedDiscount = 0) {
+function usePricing(jobs: InvoiceJob[], invoice?: Invoice) {
+  const savedDiscount = invoice?.discount ?? 0;
   const [overrides, setOverrides] = useState<Record<string, string | undefined>>({});
   const prices = Object.fromEntries(jobs.map((job) =>
     [job.id, overrides[job.id] ?? String(job.price ?? job.defaultPrice ?? "")]));
   const [amount, setAmount] = useState<string | null>(savedDiscount ? String(savedDiscount) : null);
   const [percent, setPercent] = useState(!savedDiscount);
   const [manual, setManual] = useState<string | null>(null);
-  const subtotal = jobs.reduce((sum, job) => sum + (Number(prices[job.id]) || 0) * job.quantity, 0);
+  const repriced = jobs.some((job) => Number(prices[job.id]) !== job.price);
+  const roundedSubtotal = jobs.reduce((sum, job) => sum + lineTotal(Number(prices[job.id]) || 0, job.quantity), 0);
+  // Until something changes, show an issued nota with its saved totals.
+  const untouched = invoice && !repriced && manual === null && !(percent && Number(amount)) && (percent ? 0 : Number(amount)) === savedDiscount;
+  const subtotal = untouched ? invoice.total + savedDiscount : roundedSubtotal;
   const automatic = percent ? Math.round(subtotal * Number(amount) / 100) : Number(amount);
-  const discount = manual === null ? automatic : subtotal - Number(manual);
-  const total = Math.max(0, subtotal - discount);
-  const changed = discount !== savedDiscount || jobs.some((job) => Number(prices[job.id]) !== job.price);
+  const requested = manual === null ? subtotal - automatic : Number(manual);
+  const total = untouched ? invoice.total : Math.max(0, roundRupiah(requested));
+  const discount = untouched ? savedDiscount : requested < 0 ? automatic : subtotal - total;
+  const changed = !untouched && (repriced || discount !== savedDiscount);
 
   function changeDiscount(value: string | null) {
     setAmount(value);
@@ -62,8 +68,8 @@ function PriceFields({ jobs, pricing }: { jobs: InvoiceJob[]; pricing: ReturnTyp
             {preset != null && !special ? (
               <div className="flex flex-wrap justify-between gap-2 rounded-lg bg-surface px-3 py-2.5 tabular-nums">
                 <input type="hidden" name={`standard:${job.id}`} value={preset} />
-                <span>{job.combined ? "Total semua ukuran" : `${formatRupiah(preset)} × ${job.quantity}`}</span>
-                <strong>{formatRupiah(preset * job.quantity)}</strong>
+                <span>{job.combined ? "Total semua ukuran" : `${formatRupiah(job.quantity === 1 ? lineTotal(preset, 1) : preset)} × ${job.quantity}`}</span>
+                <strong>{formatRupiah(lineTotal(preset, job.quantity))}</strong>
               </div>
             ) : (
               <>
@@ -105,7 +111,7 @@ function PriceFields({ jobs, pricing }: { jobs: InvoiceJob[]; pricing: ReturnTyp
             Harga akhir (Rp)
             <RupiahInput max={subtotal} required value={manual ?? total} onValueChange={setManual} />
           </label>
-          {manual === null ? <p className="text-muted">Ubah harga akhir untuk membulatkan total.</p> : (
+          {manual === null ? <p className="text-muted">Total dibulatkan ke ribuan terdekat. Ubah harga akhir jika perlu.</p> : (
             <button type="button" className="cursor-pointer justify-self-start font-semibold text-accent hover:underline"
               onClick={() => setManual(null)}>Hitung ulang dari diskon</button>
           )}
@@ -166,7 +172,7 @@ export function InvoiceForm(props: InvoiceProps) {
 }
 
 function EditPrices({ orderRevision, jobs, invoice, cancel, action, pending, error }: InvoiceProps & FormControls & { invoice: Invoice; cancel: () => void }) {
-  const pricing = usePricing(jobs, invoice.discount);
+  const pricing = usePricing(jobs, invoice);
   const { total, changed } = pricing;
   return (
     <form action={action}>

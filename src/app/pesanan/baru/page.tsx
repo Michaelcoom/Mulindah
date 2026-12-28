@@ -4,13 +4,14 @@ import Link from "next/link";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { requireRole } from "@/lib/auth";
 import { readOrderProducts } from "@/lib/orders";
+import { withPriceLists } from "@/lib/price-list";
 import { OrderForm } from "./order-form";
 
 export const metadata: Metadata = { title: "Pesanan baru" };
 
 export default async function NewOrderPage() {
   const user = await requireRole("designer", "photographer");
-  const products = await readOrderProducts(user.role);
+  const products = await withPriceLists(await readOrderProducts(user.role));
 
   return (
     <>

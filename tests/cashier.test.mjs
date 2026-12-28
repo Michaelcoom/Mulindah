@@ -108,7 +108,7 @@ test("Discount changes preserve unit prices, actual money received and remaining
 test("New notas combine standard, special and manual prices before discount and preserve saved amounts", async () => {
   const banner = await db.value("SELECT id FROM product_types WHERE catalog_key = 'x-banner'");
   const line = (bahan) => ({ ...item, productTypeId: banner, specifications: { values: { bahan } } });
-  const { id, jobs, form } = await orderWithPrices([line("Albatros"), line("Baliho"), { ...item, width: 301 }]);
+  const { id, jobs, form } = await orderWithPrices([line("Albatros"), line("Baliho"), { ...item, width: 301, height: 301 }]);
   const defaults = async () => (await readOrder(id, undefined, true)).jobs.map((job) => job.defaultPrice);
   assert.deepEqual(await defaults(), [200000, 125000, null]);
   await db.run("UPDATE product_rates SET unit_price = NULL WHERE product_type_id = ?", banner);

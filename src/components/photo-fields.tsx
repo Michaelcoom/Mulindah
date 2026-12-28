@@ -2,7 +2,7 @@
 
 import { useId } from "react";
 import type { CatalogValues, PhotoPrint } from "@/lib/catalog";
-import { formatRupiah } from "@/lib/order-values";
+import { formatRupiah, lineTotal } from "@/lib/order-values";
 import { BACKGROUND_COLORS, EDIT_PRICES, extraSessionSizes, hasBackgroundEdit, INCLUDED_PRINTS, invoiceQuantity,
   PAS_PRICES, photoEdits, PRINT_PRICES, print4RPrice, quotePhoto, SESSION_PRICES, togglePhotoEdit, type PhotoSize } from "@/lib/photo";
 
@@ -78,7 +78,7 @@ export function PhotoFields({ sizes, values, photoPrints, quantity, onChange }: 
   const rows = photoPrints ?? (includes4R ? [] : [{ size: String(size ?? ""), count: quantity }]);
   const quote = quotePhoto(sizes, values, photoPrints);
   const total = quote && /^\d+$/.test(quantity)
-    ? quote.unitPrice * invoiceQuantity({ specifications: quote.specifications, quantity: Number(quantity) }) : null;
+    ? lineTotal(quote.unitPrice, invoiceQuantity({ specifications: quote.specifications, quantity: Number(quantity) })) : null;
   const breakdown = quote?.session;
   const rate = speed === "Express" || speed === "Reguler" ? PRINT_PRICES[speed] : null;
   const choices = (includes4R ? extraSessionSizes(sizes) : sizes.filter((entry) => entry.service === service))

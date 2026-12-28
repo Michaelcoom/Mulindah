@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { PaymentBadge, StatusBadge } from "@/components/status-badge";
 import { requireRole } from "@/lib/auth";
-import { formatDate, formatRupiah, PAYMENT_METHOD, PRODUCTION_STATUS } from "@/lib/order-values";
+import { formatDate, formatRupiah, lineTotal, PAYMENT_METHOD, PRODUCTION_STATUS } from "@/lib/order-values";
 import { formatOrderNumber, pendingReturn, readInvoice, readOrder, readNonnegativeInteger } from "@/lib/orders";
 import { readActiveFiles, uploadRestriction } from "@/lib/production";
 import { InvoiceForm } from "./invoice-form";
@@ -140,7 +140,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           {price !== undefined && <p className="text-sm text-muted">
                             {invoiceJobs[index].combined ? "Total semua ukuran" : invoiceJobs[index].pieces
-                              ? `${invoiceJobs[index].quantity} bentang × ${formatRupiah(price)}` : `${formatRupiah(price)} per unit`} · <strong className="text-ink">{formatRupiah(price * invoiceJobs[index].quantity)}</strong>
+                              ? `${invoiceJobs[index].quantity} bentang × ${formatRupiah(price)}` : `${formatRupiah(invoiceJobs[index].quantity === 1 ? lineTotal(price, 1, Boolean(invoice?.rounded)) : price)} per unit`} · <strong className="text-ink">{formatRupiah(lineTotal(price, invoiceJobs[index].quantity, Boolean(invoice?.rounded)))}</strong>
                           </p>}
                           {job.sheetId === job.id && <Link className="text-sm font-semibold text-accent hover:underline" href={`/sk/${job.sheetId}/cetak`}>Pratinjau SK</Link>}
                         </div>

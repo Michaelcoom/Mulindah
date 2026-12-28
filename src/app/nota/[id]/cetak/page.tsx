@@ -4,7 +4,7 @@ import { Receipt, ReceiptRow } from "@/components/receipt";
 import { ReceiptQr } from "@/components/receipt-qr";
 import { requireRole } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
-import { formatDate, formatRupiah, formatSize, PAYMENT_METHOD, PAYMENT_STATUS } from "@/lib/order-values";
+import { formatDate, formatRupiah, formatSize, lineTotal, PAYMENT_METHOD, PAYMENT_STATUS } from "@/lib/order-values";
 import { formatOrderNumber, readInvoice, readOrder } from "@/lib/orders";
 import { invoiceQuantity } from "@/lib/photo";
 
@@ -31,6 +31,8 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
         {result.jobs.map((job) => {
           const price = prices.get(job.id);
           const quantity = invoiceQuantity(job);
+          const total = price === undefined ? undefined : lineTotal(price, quantity, Boolean(invoice.rounded));
+          const unitPrice = quantity === 1 ? total : price;
           return (
             <li key={job.id}>
               <p className="font-bold">{job.product}{job.option && ` · ${job.option}`}</p>
@@ -38,8 +40,8 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
               {(job.specifications.details ?? []).map(({ label, value }) => <p key={label}>{label} {value}</p>)}
               <div className="receipt-row">
                 <span>{job.specifications.piecesPerWidth ? `${job.quantity} buah · ${quantity} bentang`
-                  : quantity !== job.quantity ? `${job.quantity} lembar` : `${quantity} × ${price === undefined ? "—" : formatRupiah(price)}`}</span>
-                <strong>{price === undefined ? "—" : formatRupiah(price * quantity)}</strong>
+                  : quantity !== job.quantity ? `${job.quantity} lembar` : `${quantity} × ${unitPrice === undefined ? "—" : formatRupiah(unitPrice)}`}</span>
+                <strong>{total === undefined ? "—" : formatRupiah(total)}</strong>
               </div>
             </li>
           );

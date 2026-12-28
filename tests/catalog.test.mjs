@@ -5,7 +5,10 @@ import { db } from "./shop-db.mjs";
 const { readCatalogSettings, writeCategory, writeChoices, writeField, writeRate, writePrintRate } = await import("../src/lib/catalog-admin.ts");
 const { jobSpecificationRows } = await import("../src/lib/job-specification-rows.ts");
 const { invoiceQuantity } = await import("../src/lib/photo.ts");
-const { reviseJob, correctInvoicePrices } = await import("../src/lib/order-corrections.ts");
+const { withPriceLists } = await import("../src/lib/price-list.ts");
+const { quoteItem } = await import("../src/lib/item-price.ts");
+const { lineTotal } = await import("../src/lib/order-values.ts");
+const { reviseJob, correctInvoicePrices, correctOrder } = await import("../src/lib/order-corrections.ts");
 const { productConfig, choiceOptions, fieldVisible } = await import("../src/lib/catalog.ts");
 const { createOrder, readOrder, readOrderProducts, createInvoice, readInvoice } = await import("../src/lib/orders.ts");
 
@@ -29,7 +32,17 @@ function item(key, values = {}, quantity = 1) {
 
 async function order(...items) {
   const id = await createOrder(designer, "Contoh", "", crypto.randomUUID(), items);
-  return readOrder(id, undefined, true);
+  const result = await readOrder(id, undefined, true);
+  // The price a Designer sees while typing must match the nota on every SK in this file.
+  const listed = await withPriceLists(await readOrderProducts("designer"));
+  result.jobs.forEach((job, index) => {
+    const { productTypeId, width = "", height = "", unit = "", quantity, specifications } = items[index];
+    const quote = quoteItem(listed.find((p) => p.id === productTypeId),
+      { optionId: "", width: String(width), height: String(height), unit, quantity: String(quantity), values: specifications.values });
+    assert.equal(quote?.unitPrice ?? null, job.defaultPrice, `${job.product} ${JSON.stringify(specifications.values)}`);
+    if (quote) assert.equal(quote.total, lineTotal(job.defaultPrice, invoiceQuantity(job)));
+  });
+  return result;
 }
 
 function print(key, width, height, values = {}, quantity = 1, unit = "cm") {
@@ -65,10 +78,73 @@ test("Baliho selects the smallest roll and rounds length upwards in 10 cm steps 
     print("baliho", 1000, 1100, design, 1, "mm"), print("baliho", 1.5, 1.1, design, 1, "m"),
     print("baliho", 151, 110.1, design), print("baliho", 300, 100, design),
     print("baliho", 300.01, 100, design), print("baliho", 90, 100, design, 1, "unknown"));
-  assert.deepEqual(jobs.map((j) => j.defaultPrice), [198000, 173250, 44000, 66000, 96000, 120000, null, null]);
+  assert.deepEqual(jobs.map((j) => j.defaultPrice), [198000, 173250, 44000, 90000, 96000, 120000, 124000, null]);
   assert.equal(jobs[1].productionStatus, "kasir");
   assert.equal(jobSpecificationRows(jobs[0]).find((r) => r.label === "Lebar bahan").value, "L150");
   assert.equal(jobs[0].height, 328);
+});
+
+test("Baliho puts the shorter side across the roll whichever way the size was entered", async () => {
+  const { jobs } = await order(print("baliho", 200, 60, { "status-desain": "Desain" }), print("baliho", 60, 200, { "status-desain": "Desain" }), print("baliho", 301, 301, { "status-desain": "Desain" }));
+  assert.deepEqual(jobs.map((j) => j.defaultPrice), [80000, 80000, null]);
+  assert.equal(jobSpecificationRows(jobs[0]).find((r) => r.label === "Lebar bahan").value, "L100");
+  assert.equal(jobs[0].width, 200);
+
+  const sizes = [[140, 100], [250, 200], [300, 100], [400, 200]];
+  const both = await order(...sizes.flatMap(([a, b]) => [[a, b], [b, a]]).map(([w, h]) => print("baliho", w, h, { "status-desain": "Desain" })));
+  assert.deepEqual(both.jobs.map((j) => j.defaultPrice), [56000, 56000, 200000, 200000, 120000, 120000, 320000, 320000]);
+  assert.deepEqual(both.jobs.map((j) => jobSpecificationRows(j).find((r) => r.label === "Lebar bahan").value),
+    ["L100", "L100", "L200", "L200", "L100", "L100", "L200", "L200"]);
+});
+
+test("Lines and nota totals round to whole thousands without making a small charge free", async () => {
+  assert.deepEqual([0, 400, 1499, 1500, 38500].map((n) => lineTotal(n, 1)), [0, 1000, 1000, 2000, 39000]);
+  const result = await order(print("baliho", 50, 110, { "status-desain": "Desain", konter: true }), item("fotocopy", { sisi: "1 Sisi" }, 3));
+  const body = standardInvoice(result);
+  body.set("discount", "400");
+  await createInvoice(cashier, result.order.id, body);
+  const { invoice, prices } = await readInvoice(result.order.id);
+  assert.deepEqual([...prices.values()], [38500, 500]);
+  assert.deepEqual([invoice.total, invoice.discount, invoice.rounded], [41000, 0, 1]);
+});
+
+test("Older exact notas stay settled through unrelated edits and round only when repriced", async () => {
+  const result = await order(print("baliho", 50, 110, { "status-desain": "Desain", konter: true }));
+  const id = result.order.id;
+  const body = standardInvoice(result);
+  body.set("paymentStatus", "dibayar");
+  body.set("paymentMethod", "tunai");
+  const { id: invoiceId } = await createInvoice(cashier, id, body);
+  await db.run("UPDATE invoices SET rounded = 0, total_amount = 38500, paid_amount = 38500 WHERE id = ?", invoiceId);
+
+  async function correct(customer, price) {
+    const { order: current, jobs: [job] } = await readOrder(id);
+    const { invoice } = await readInvoice(id);
+    const edit = form({ revision: current.updatedAt, invoiceRevision: invoice.updatedAt, customer, paid: invoice.paid, method: "tunai" });
+    for (const [key, value] of Object.entries({ revision: job.updatedAt, product: job.productTypeId, width: job.width, height: job.height,
+      unit: job.unit, quantity: 1, status: job.productionStatus, designer: job.designerUsername, price })) edit.set(`${job.id}:${key}`, value);
+    await correctOrder(cashier.id, id, edit);
+    return (await readInvoice(id)).invoice;
+  }
+  const renamed = await correct("Nama Baru", 38500);
+  assert.deepEqual([renamed.total, renamed.paymentStatus, renamed.rounded], [38500, "dibayar", 0]);
+
+  const untouched = form({ invoiceId, revision: renamed.updatedAt, orderRevision: (await readOrder(id)).order.updatedAt, discount: 0, intent: "print" });
+  untouched.set("price:" + result.jobs[0].id, 38500);
+  await correctInvoicePrices(cashier.id, id, untouched);
+  assert.equal((await readInvoice(id)).invoice.total, 38500);
+
+  const repriced = await correct("Nama Baru", 40400);
+  assert.deepEqual([repriced.total, repriced.paid, repriced.paymentStatus, repriced.rounded], [40000, 38500, "dp", 1]);
+});
+
+test("Cutting Stiker Oracal is priced by the area of one piece and the line quantity", async () => {
+  const sizes = [[10, 19.9], [10, 20], [10, 49.9], [10, 50], [20, 99.9], [20, 100], [50, 99.9], [50, 100]];
+  const { jobs } = await order(...sizes.flatMap(([w, h]) => [5, 6].map((quantity) => print("oracal", w, h, {}, quantity))),
+    print("oracal", 0.1, 0.2, {}, 1, "m"), print("oracal", 200, 100, {}, 1, "mm"));
+  assert.deepEqual(jobs.map((j) => j.defaultPrice), [
+    59700, 49750, 50000, 30000, 124750, 74850, 50000, 37500,
+    199800, 149850, 150000, 100000, 374625, 249750, 250000, 250000, 50000, 50000]);
 });
 
 test("Albatros, One Way and Backlite use per-metre roll rates and keep oversize work manual", async () => {
@@ -81,7 +157,18 @@ test("Albatros, One Way and Backlite use per-metre roll rates and keep oversize 
     print("one-way", 101, 115, indoor), print("one-way", 150, 115, outdoor), print("one-way", 151, 100, indoor),
     print("backlite", 100, 125), print("backlite", 101, 125), print("backlite", 201, 100));
   assert.deepEqual(jobs.map((j) => j.defaultPrice), [137500, 275000, 110000, 220000, null,
-    210000, 168000, 300000, 240000, null, 195000, 357500, null]);
+    210000, 168000, 300000, 300000, 280000, 195000, 357500, 315000]);
+});
+
+test("One Way and Backlite put the shorter side across the roll, while Albatros keeps the entered direction", async () => {
+  const indoor = { lokasi: "Indoor" };
+  const { jobs } = await order(
+    print("one-way", 140, 100, indoor), print("one-way", 100, 140, indoor), print("one-way", 151, 151, indoor),
+    print("backlite", 200, 60), print("backlite", 60, 200), print("backlite", 201, 201),
+    print("albatros", 100, 60), print("albatros", 60, 100));
+  assert.deepEqual(jobs.map((j) => j.defaultPrice), [245000, 245000, null, 300000, 300000, null, 150000, 125000]);
+  assert.equal(jobSpecificationRows(jobs[3]).find((r) => r.label === "Lebar bahan").value, "L100");
+  assert.equal(jobs[3].width, 200);
 });
 
 test("DTF has a strict 50 cm minimum, a special rate at exactly 50 cm and no rounding to 10 cm", async () => {

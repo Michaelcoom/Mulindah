@@ -6,11 +6,12 @@ import { invoiceQuantity, quotePhoto, selectableSizes, type PhotoSize } from "@/
 import { readPhotoSizes } from "@/lib/photo-sizes";
 import { printLayout, printPrice } from "@/lib/print-pricing";
 import { insertHistory } from "@/lib/history";
-import { cashMethod, cashStatus, PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
+import { cashMethod, cashStatus, lineTotal, roundRupiah, PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { paymentChanges } from "@/lib/transaction-recap";
 import { hasOpenedPrint, HAS_OPENED_SK_PRINT } from "@/lib/production";
 import type { SessionUser } from "@/lib/auth";
-import { productConfig, minimumQuantity, type CustomField, choiceOptions, fieldVisible, initialProductionStatus, skipsDesign, normalizeSashModel, PHOTO_KEY, PRINT_POSITIONS, SASH_KEY, SASH_SLOTS,
+import type { PriceList } from "@/lib/item-price";
+import { productConfig, minimumQuantity, normalizeFieldText, type CustomField, choiceOptions, fieldVisible, initialProductionStatus, skipsDesign, normalizeSashModel, PHOTO_KEY, PRINT_POSITIONS, SASH_KEY, SASH_SLOTS,
   STAMP_COLORS, STAMP_COLOR_KEYS, type CatalogValues, type JobSpecifications, type PrintSize } from "@/lib/catalog";
 
 export type ProductType = {
@@ -25,6 +26,7 @@ export type ProductType = {
   customFields: CustomField[];
   choiceAdditions: Record<string, string[]>;
   photoSizes?: PhotoSize[];
+  prices?: PriceList;
   unitPrice?: number | null;
   options: { id: number; name: string; active: 0 | 1; unitPrice?: number | null }[];
 };
@@ -81,6 +83,7 @@ export type Invoice = {
   paymentStatus: PaymentStatus;
   paymentMethod: PaymentMethod | null;
   discount: number;
+  rounded: 0 | 1;
   total: number;
   paid: number;
   createdAt: number;
@@ -297,11 +300,10 @@ export function readJobSpecifications(product: ProductType, raw: unknown, quanti
       value = entry === true;
     } else {
       value = readSpecText(entry, field.label);
-      if (catalogKey === "mockup" && field.key === "ukuran" && /^40\s*[x×]\s*60(?:\s*cm)?$/i.test(value)) value = "40x60";
       if (field.kind === "integer" && value && !readNonnegativeInteger(value)) {
         throw new OrderInputError(`${field.label} harus bilangan bulat positif.`);
       }
-      if (field.kind === "integer" && value) value = String(Number(value));
+      value = normalizeFieldText(catalogKey, field, value);
       if (field.required && !value) throw new OrderInputError(`Isi ${field.label.toLowerCase()}.`);
       if (field.max && Number(value) > field.max) throw new OrderInputError(`${field.label} melebihi batas.`);
       if (!value) continue;
@@ -340,7 +342,7 @@ export function readJobSpecifications(product: ProductType, raw: unknown, quanti
 export async function readInvoice(orderId: number, transaction?: DatabaseQueries) {
   const db = transaction ?? await getDatabase();
   const rows = await db.all<Invoice & { jobId: string | null; price: number }>(`SELECT i.id,
-      i.effective_status AS paymentStatus, i.effective_method AS paymentMethod, i.total_amount AS total, i.discount_amount AS discount,
+      i.effective_status AS paymentStatus, i.effective_method AS paymentMethod, i.total_amount AS total, i.discount_amount AS discount, i.rounded,
       i.paid_amount + i.excess_paid AS paid, i.created_at AS createdAt, i.updated_at AS updatedAt, item.job_id AS jobId, item.unit_price AS price
     FROM invoice_status i LEFT JOIN invoice_items item ON item.invoice_id = i.id WHERE i.order_id = ?`, orderId);
   if (!rows.length) return null;
@@ -453,7 +455,7 @@ export function discountedTotal(subtotal: number, discount: number | null) {
   if (discount === null || discount < 0 || discount > subtotal) {
     throw new OrderInputError("Diskon harus antara Rp0 dan subtotal nota.");
   }
-  return subtotal - discount;
+  return roundRupiah(subtotal - discount);
 }
 
 export function readInvoicePrices(jobs: Pick<Job, "id" | "quantity" | "defaultPrice" | "specifications">[], form: FormData) {
@@ -464,7 +466,7 @@ export function readInvoicePrices(jobs: Pick<Job, "id" | "quantity" | "defaultPr
     }
     const price = standard === null ? readRupiah(form.get(`price:${job.id}`)) : job.defaultPrice ?? null;
     if (price === null) throw new OrderInputError(`Masukkan harga satuan dalam rupiah untuk ${job.id}.`);
-    return { id: job.id, price, subtotal: price * invoiceQuantity(job) };
+    return { id: job.id, price, subtotal: lineTotal(price, invoiceQuantity(job)) };
   });
   const subtotal = items.reduce((sum, item) => sum + item.subtotal, 0);
   const discount = readNonnegativeInteger(form.get("discount") ?? "0");
@@ -502,7 +504,7 @@ export async function createInvoice(user: SessionUser, orderId: number, form: Fo
     await db.batch([
       {
         sql: `INSERT INTO invoices (id, order_id, payment_method, payment_status, total_amount, paid_amount, created_by,
-          created_at, updated_at, bon_spesial, hutang, discount_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          created_at, updated_at, bon_spesial, hutang, discount_amount, rounded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
         args: [invoiceId, orderId, cashMethod(payment.method), cashStatus(payment.status, payment.paid), total, payment.paid,
           user.id, now, now, Number(payment.status === "bon_spesial"), Number(payment.status === "hutang"), discount],
       },

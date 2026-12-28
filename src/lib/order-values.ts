@@ -69,6 +69,16 @@ export function formatRupiah(value: number) {
   return rupiah.format(value);
 }
 
+// Totals use whole thousands. A small charge stays at Rp1,000 instead of becoming free.
+export function roundRupiah(value: number) {
+  return value > 0 ? Math.max(1000, Math.round(value / 1000) * 1000) : value;
+}
+
+export function lineTotal(price: number, quantity: number, rounded = true) {
+  const total = price * quantity;
+  return rounded ? roundRupiah(total) : total;
+}
+
 export function formatSize(width: number, height: number, unit: string) {
   return `${dimensions.format(width)} × ${dimensions.format(height)} ${unit}`;
 }
