@@ -47,7 +47,7 @@ export function printPrice(key: string | null, size: Size & { quantity: number }
     if (!width || !length) return null;
     const area = Number((width * length).toPrecision(15));
     const tier = [5000, 2000, 500, 200, 0].find((minimum) => area >= minimum);
-    return amount(`${tier}-${size.quantity > 5 && tier !== 5000 ? 6 : 1}`, area);
+    return amount(`${tier}-${size.quantity > 5 && tier !== 5000 ? 6 : 1}`, values.rumit === true ? area * 165 / 100 : area);
   }
   const layout = printLayout(key, size);
   if (!layout) return null;

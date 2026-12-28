@@ -160,6 +160,13 @@ test("Albatros, One Way and Backlite use per-metre roll rates and keep oversize 
     210000, 168000, 300000, 300000, 280000, 195000, 357500, 315000]);
 });
 
+test("Rumit adds 65% to the calculated Oracal price and is shown on the SK", async () => {
+  const { jobs } = await order(print("oracal", 10, 20, { rumit: true }), print("oracal", 10, 20, { rumit: false }),
+    print("oracal", 10, 20, { rumit: true }, 6), print("oracal", 50, 100, { rumit: true }), print("oracal", 10, 19.9, { rumit: true }));
+  assert.deepEqual(jobs.map((j) => j.defaultPrice), [82500, 50000, 49500, 412500, 98505]);
+  assert.match(JSON.stringify(jobSpecificationRows(jobs[0])), /Rumit/);
+});
+
 test("One Way and Backlite put the shorter side across the roll, while Albatros keeps the entered direction", async () => {
   const indoor = { lokasi: "Indoor" };
   const { jobs } = await order(
