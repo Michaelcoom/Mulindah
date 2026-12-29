@@ -160,11 +160,14 @@ test("Albatros, One Way and Backlite use per-metre roll rates and keep oversize 
     210000, 168000, 300000, 300000, 280000, 195000, 357500, 315000]);
 });
 
-test("Rumit adds 65% to the calculated Oracal price and is shown on the SK", async () => {
+test("Rumit and Stabilo each add 65% to the calculated Oracal price and are shown on the SK", async () => {
   const { jobs } = await order(print("oracal", 10, 20, { rumit: true }), print("oracal", 10, 20, { rumit: false }),
     print("oracal", 10, 20, { rumit: true }, 6), print("oracal", 50, 100, { rumit: true }), print("oracal", 10, 19.9, { rumit: true }));
   assert.deepEqual(jobs.map((j) => j.defaultPrice), [82500, 50000, 49500, 412500, 98505]);
-  assert.match(JSON.stringify(jobSpecificationRows(jobs[0])), /Rumit/);
+  const stabilo = (await order(print("oracal", 10, 20, { stabilo: true }), print("oracal", 10, 20, { rumit: true, stabilo: true }),
+    print("oracal", 10, 20, { rumit: true, stabilo: true }, 6))).jobs;
+  assert.deepEqual(stabilo.map((j) => j.defaultPrice), [82500, 115000, 69000]);
+  assert.deepEqual(jobSpecificationRows(stabilo[0]).map((r) => `${r.label} ${r.value}`), ["Ukuran 10 × 20 cm", "Rumit Tidak", "Stabilo Ya"]);
 });
 
 test("One Way and Backlite put the shorter side across the roll, while Albatros keeps the entered direction", async () => {

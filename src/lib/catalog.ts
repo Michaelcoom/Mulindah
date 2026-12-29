@@ -81,7 +81,7 @@ const catalog: Record<string, CatalogProduct> = {
   "kartu-nama": { fields: [sides] },
   "papan-nama": { fields: [choice("finishing", "Finishing", "Emas", "Putih", "Biasa"), choice("pengait", "Pengait", "Peniti", "Magnet", "Paku")] },
   pin: { fields: [choice("ukuran", "Ukuran", "Besar", "Kecil")] },
-  oracal: { dimensions: "standard", fields: [input("warna", "Warna"), input("ukuran", "Ukuran"), check("rumit", "Rumit")] },
+  oracal: { dimensions: "standard", fields: [input("warna", "Warna"), check("rumit", "Rumit"), check("stabilo", "Stabilo")] },
   "one-way": { dimensions: "standard", fields: [choice("lokasi", "Lokasi", "Indoor", "Outdoor"), konter] },
   backlite: { dimensions: "standard" },
   "umbul-umbul": { dimensions: "standard" },

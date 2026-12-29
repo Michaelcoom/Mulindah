@@ -47,7 +47,9 @@ export function printPrice(key: string | null, size: Size & { quantity: number }
     if (!width || !length) return null;
     const area = Number((width * length).toPrecision(15));
     const tier = [5000, 2000, 500, 200, 0].find((minimum) => area >= minimum);
-    return amount(`${tier}-${size.quantity > 5 && tier !== 5000 ? 6 : 1}`, values.rumit === true ? area * 165 / 100 : area);
+    // Rumit and Stabilo each add 65% of the base price, so both together add 130%.
+    const percent = 100 + (values.rumit === true ? 65 : 0) + (values.stabilo === true ? 65 : 0);
+    return amount(`${tier}-${size.quantity > 5 && tier !== 5000 ? 6 : 1}`, area * percent / 100);
   }
   const layout = printLayout(key, size);
   if (!layout) return null;
