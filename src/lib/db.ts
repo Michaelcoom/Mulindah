@@ -78,6 +78,7 @@ const migrations = [
   "014-work-sheets.sql", "015-cashier.sql", "016-inventory.sql", "017-unit-prices.sql", "018-photo-sizes.sql",
   "019-photo-production.sql", "020-photo-print-finished.sql", "021-catalog.sql", "022-workbook.sql",
   "023-print-pricing.sql", "024-rounded-totals.sql", "025-oracal-pricing.sql",
+  "026-nota-extras.sql",
 ];
 
 function openLocalDatabase(): ShopDatabase {

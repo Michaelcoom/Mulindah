@@ -187,7 +187,7 @@ export function OrderForm({ products, requestKey }: { products: ProductType[]; r
                 {product && <PrintLayoutHint catalogKey={product.catalogKey} width={item.width} height={item.height} unit={item.unit} quantity={item.quantity} />}
                 {config?.dimensions === "positions" && <SablonSizes sizes={item.specifications.sizes.length ? item.specifications.sizes : blankPrintSizes()}
                   onChange={(sizes) => updateItem(item.key, { specifications: { ...item.specifications, sizes } })} />}
-                {product && <ItemPrice quote={quotes[index]} />}
+                {product && <ItemPrice product={product} input={{ ...item, values: item.specifications.values }} />}
               </>}
               <label className="mt-3 grid gap-1.5 text-sm font-semibold">
                 Catatan

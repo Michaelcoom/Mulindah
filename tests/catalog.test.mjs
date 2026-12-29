@@ -6,7 +6,7 @@ const { readCatalogSettings, writeCategory, writeChoices, writeField, writeRate,
 const { jobSpecificationRows } = await import("../src/lib/job-specification-rows.ts");
 const { invoiceQuantity } = await import("../src/lib/photo.ts");
 const { withPriceLists } = await import("../src/lib/price-list.ts");
-const { quoteItem } = await import("../src/lib/item-price.ts");
+const { missingInputs, quoteItem } = await import("../src/lib/item-price.ts");
 const { lineTotal } = await import("../src/lib/order-values.ts");
 const { reviseJob, correctInvoicePrices, correctOrder } = await import("../src/lib/order-corrections.ts");
 const { productConfig, choiceOptions, fieldVisible } = await import("../src/lib/catalog.ts");
@@ -95,6 +95,28 @@ test("Baliho puts the shorter side across the roll whichever way the size was en
   assert.deepEqual(both.jobs.map((j) => j.defaultPrice), [56000, 56000, 200000, 200000, 120000, 120000, 320000, 320000]);
   assert.deepEqual(both.jobs.map((j) => jobSpecificationRows(j).find((r) => r.label === "Lebar bahan").value),
     ["L100", "L100", "L200", "L200", "L100", "L100", "L200", "L200"]);
+});
+
+test("The SK form names the inputs a price still needs and reports complete items without a rate", async () => {
+  const listed = await withPriceLists(await readOrderProducts("designer"));
+  const missing = (key, values = {}, rest = {}) => missingInputs(listed.find((p) => p.catalogKey === key),
+    { optionId: "", width: "", height: "", unit: "cm", quantity: "1", values, ...rest });
+  assert.deepEqual(missing("baliho", {}, { quantity: "" }), ["Status desain", "Ukuran", "Jumlah"]);
+  assert.deepEqual(missing("kalender-dinding"), ["Jumlah lembar"]);
+  assert.deepEqual(missing("mockup", { dasar: "Sterofoam", lapisan: "Sticker" }), ["Ukuran"]);
+  assert.deepEqual(missing("mockup", { dasar: "Alvaboard", lapisan: "Sticker" }), []);
+  assert.deepEqual(missing("stempel", { bentuk: "Bulat", kode: "CBQ45" }), ["Warna"]);
+  assert.deepEqual(missing("papan-nama", { finishing: "Emas", pengait: "Paku" }), []);
+  assert.deepEqual(missing("nota", { "warna-cetak": "Warna", ply: "1 ply", ukuran: "F4/8" }), ["Jumlah"]);
+  assert.deepEqual(missing("one-way", { lokasi: "Indoor", konter: true }, { width: "60", height: "100" }), []);
+});
+
+test("Perforasi and Penomoran each add Rp5.000 to every Nota book", async () => {
+  const nota = (perforasi, nomor) => item("nota", { "warna-cetak": "Hitam Putih", ply: "1 ply", ukuran: "F4/4", perforasi, nomor }, 4);
+  const result = await order(nota(false, false), nota(true, false), nota(false, true), nota(true, true));
+  assert.deepEqual(result.jobs.map((j) => j.defaultPrice), [20000, 25000, 25000, 30000]);
+  await createInvoice(cashier, result.order.id, standardInvoice(result));
+  assert.equal((await readInvoice(result.order.id)).invoice.total, 400000);
 });
 
 test("Lines and nota totals round to whole thousands without making a small charge free", async () => {
@@ -273,7 +295,7 @@ test("Perforation adds a per-book fee, and Nota and perforation minimums are enf
     item("kupon-ap", ap, 4), item("kupon-ap", { ...ap, ketebalan: "Tebal", perforasi: false }),
     item("kupon-ap", { ...ap, ukuran: "F4/5", ketebalan: "Tebal", perforasi: false }),
     item("kupon-ap", { ...ap, ukuran: "F4/5", perforasi: false }));
-  assert.deepEqual(jobs.map((j) => j.defaultPrice), [26000, 36000, 30000, 10000, 80000, 100000, 93000, 62000]);
+  assert.deepEqual(jobs.map((j) => j.defaultPrice), [26000, 36000, 30000, 15000, 80000, 100000, 93000, 62000]);
 });
 
 test("Spiral caps thickness at 120, F4 softcover stops at 2 cm and only individual Mika is sold", async () => {

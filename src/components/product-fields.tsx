@@ -4,7 +4,6 @@ import { useState } from "react";
 import { blankPrintSizes, CatalogFields, PrintLayoutHint, SablonSizes, SizeFields } from "@/components/catalog-fields";
 import { printLayout } from "@/lib/print-pricing";
 import { ItemPrice } from "@/components/item-price";
-import { quoteItem } from "@/lib/item-price";
 import { SearchPicker } from "@/components/search-picker";
 import { productConfig, minimumQuantity, PHOTO_KEY, SASH_HINTS, SASH_SLOTS, SASH_KEY, type JobSpecifications } from "@/lib/catalog";
 import { PhotoFields } from "@/components/photo-fields";
@@ -116,9 +115,9 @@ export function ProductFields({ job, products, billing }: { job: Job; products: 
           <RupiahInput key={price} name={`${job.id}:price`} required defaultValue={price} />
         </label>}
       </div>
-      {!photo && type?.prices && <ItemPrice quote={quoteItem(type, {
+      {!photo && type?.prices && <ItemPrice product={type} input={{
         ...size, optionId: String(optionId ?? ""), quantity, values: specifications.values ?? {},
-      })} />}
+      }} />}
     </>
   );
 }

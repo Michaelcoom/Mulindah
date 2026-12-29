@@ -1,4 +1,4 @@
-import { choiceOptions, fieldVisible, normalizeFieldText, productConfig, type CatalogValues } from "@/lib/catalog";
+import { choiceOptions, fieldVisible, minimumQuantity, normalizeFieldText, productConfig, STAMP_COLOR_KEYS, type CatalogValues } from "@/lib/catalog";
 import { lineTotal } from "@/lib/order-values";
 import type { ProductType } from "@/lib/orders";
 import { invoiceQuantity } from "@/lib/photo";
@@ -32,6 +32,29 @@ function savedValues(product: ProductType, input: CatalogValues) {
     }
   }
   return values;
+}
+
+// Name the inputs still needed, so a complete form without a price means no rate is set.
+export function missingInputs(product: ProductType, input: ItemInput) {
+  const config = productConfig(product);
+  const values = savedValues(product, input.values);
+  const missing: string[] = [];
+  for (const field of config?.fields ?? []) {
+    if (!fieldVisible(field, values)) continue;
+    if (field.kind === "stampColors") {
+      if (STAMP_COLOR_KEYS.some((key, index) => (index === 0 || key in input.values) && !input.values[key])) missing.push(field.label);
+    } else if (values[field.key] === undefined) {
+      const required = field.kind === "choice" ? !field.optional && choiceOptions(field, values).length > 0
+        : field.kind !== "check" && field.required;
+      // An optional text such as Jumlah lembar can still decide the price.
+      const priced = product.prices?.rules.some((rule) => !rule.extra && field.key in rule.conditions &&
+        Object.entries(rule.conditions).every(([key, value]) => key === field.key || values[key] === value));
+      if (required || priced) missing.push(field.label);
+    }
+  }
+  if (config?.dimensions === "standard" && !(Number(input.width) > 0 && Number(input.height) > 0 && input.unit.trim())) missing.push("Ukuran");
+  if (!/^\d+$/.test(input.quantity) || Number(input.quantity) < minimumQuantity(product.catalogKey, values)) missing.push("Jumlah");
+  return missing;
 }
 
 // Same precedence as the job_price_parts view. Keep both in step.
