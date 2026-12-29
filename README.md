@@ -75,6 +75,7 @@ For a manual Windows configuration, note the current subnet, gateway, and DNS fr
 - Use **Tambah diskon** to apply a percentage or a rupiah amount to the whole nota, including any special prices. Adjust **Harga akhir** to round the total. The nota stores the actual rupiah discount after rounding. **Edit nota** can change or remove it later.
 - **Cetak** downloads production files and enters the operator's name to print an SK. Opening the print dialog moves the SK to **Sedang diproses**. Tap the bell in **Ruang cetak** to enable sound for new SKs.
 - **Pick-Up** opens directly on **Scan SK Siap Ambil**. Scan the SK when production finishes to mark it **Sudah bisa diambil**. Kasir uses **Scan Pengambilan** when the customer arrives.
+- Use the moon or sun button in the menu bar to switch between light and dark mode. Each browser remembers its choice. Printed SKs and notas stay black on white.
 - Dashboards and **Pesanan** can be filtered by payment, SK status, jenis and order date, and sorted from newest or oldest. A dashboard filter only searches that role's queue. Use **Pesanan** to search every order.
 - **Admin** manages accounts and the product catalog. Open a detail page through **Pesanan** for **Koreksi pesanan** and **Riwayat pesanan**. For unpaid pickup, open **Scan** and enter a reason in the admin override.
 

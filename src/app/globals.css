@@ -1,20 +1,81 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *):not(:where(.always-light, .always-light *)));
+
 @theme {
   --font-sans: "Segoe UI", system-ui, sans-serif;
-  --color-ink: #322412;
-  --color-muted: #6d5940;
-  --color-line: #e4d6b9;
-  --color-canvas: #f8f0df;
-  --color-paper: #fffdf6;
-  --color-surface: #f7ecd4;
+  --color-ink: #231d16;
+  --color-muted: #665d52;
+  --color-line: #e6e1d9;
+  --color-canvas: #f7f5f2;
+  --color-paper: #ffffff;
+  --color-surface: #f5f1ea;
   --color-gold: #d9ac55;
   --color-accent: #805016;
   --color-accent-dark: #613a0c;
+  --color-on-accent: #ffffff;
+}
+
+:root {
+  --glow: #f3dfb6;
+  --glass: #ffffffb8;
+  --glass-card: #ffffffd9;
+  --glass-edge: #ffffffb0;
+}
+
+/* Screen only, so printing always uses the light colors. */
+@media screen {
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --color-ink: #f1ebe2;
+    --color-muted: #b8ad9e;
+    --color-line: #403930;
+    --color-canvas: #16130f;
+    --color-paper: #211d18;
+    --color-surface: #2e2821;
+    --color-accent: #e3b668;
+    --color-accent-dark: #f0cb8b;
+    --color-on-accent: #231a0a;
+    --glow: #3d2e15;
+    --glass: #211d18b8;
+    --glass-card: #2e2821e6;
+    --glass-edge: #ffffff24;
+
+    --color-red-50: #3a1d1a;
+    --color-red-100: #4a2420;
+    --color-red-200: #7a3a33;
+    --color-red-700: #f2958a;
+    --color-red-800: #ffb0a6;
+    --color-red-900: #ffc7c0;
+    --color-red-950: #ffdad5;
+    --color-amber-50: #33270f;
+    --color-amber-100: #3d2f12;
+    --color-amber-300: #7d6126;
+    --color-amber-800: #f3c873;
+    --color-amber-950: #fbe6b8;
+    --color-emerald-50: #15301f;
+    --color-emerald-300: #2f6b47;
+    --color-emerald-800: #8fdcad;
+    --color-emerald-900: #a9e6c0;
+    --color-emerald-950: #d2f5df;
+  }
+
+  /* Customer artwork keeps a white background, like the printed result. */
+  [data-theme="dark"] .always-light {
+    color-scheme: light;
+    color: var(--color-ink);
+    --color-ink: #231d16;
+    --color-muted: #665d52;
+    --color-line: #e6e1d9;
+    --color-canvas: #f7f5f2;
+    --color-paper: #ffffff;
+    --color-surface: #f5f1ea;
+    --color-accent: #805016;
+  }
 }
 
 body {
-  background: linear-gradient(135deg, #fcf7eb, var(--color-canvas) 76%);
+  background: radial-gradient(60rem 26rem at 85% -6rem, var(--glow) 0, transparent 70%) no-repeat, var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
 }
@@ -24,27 +85,50 @@ body {
   outline-offset: 3px;
 }
 
-.brand-mark {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 2.375rem;
-  height: 2.375rem;
-  border-radius: 0.625rem;
-  color: white;
-  background: linear-gradient(135deg, #a67427, var(--color-accent));
+/* The blur sits on a pseudo-element so fixed notices inside the header still follow the window. */
+.glass-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--glass);
+  backdrop-filter: blur(18px) saturate(1.6);
 }
 
-.brand-mark::before {
-  content: "";
-  width: 0.95rem;
-  height: 1.15rem;
-  border: 1.5px solid currentColor;
-  border-radius: 0.175rem;
-  background:
-    linear-gradient(currentColor, currentColor) center 34% / 61% 1px no-repeat,
-    linear-gradient(currentColor, currentColor) center 55% / 61% 1px no-repeat,
-    linear-gradient(currentColor, currentColor) 42% 75% / 40% 1px no-repeat;
+.glass-bar {
+  position: relative;
+  z-index: 30;
+}
+
+@media (min-width: 640px) {
+  .glass-bar {
+    position: sticky;
+    top: 0;
+  }
+
+  html:has(.glass-bar) {
+    scroll-padding-top: 6rem;
+  }
+}
+
+.glass-card {
+  pointer-events: auto;
+  max-width: 26rem;
+  padding: 0.65rem 1rem;
+  border: 1px solid var(--glass-edge);
+  border-radius: 1rem;
+  background: var(--glass-card);
+  backdrop-filter: blur(18px) saturate(1.6);
+  box-shadow: 0 10px 34px #3a290f33;
+  font-size: 0.875rem;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-bar::before,
+  .glass-card {
+    background: var(--color-paper);
+    backdrop-filter: none;
+  }
 }
 
 .ticket-art {
@@ -131,7 +215,11 @@ body {
   }
 
   .panel {
-    @apply rounded-xl border border-line bg-paper;
+    @apply rounded-2xl border border-line bg-paper shadow-[0_1px_2px_#3a290f0a,0_8px_24px_#3a290f0a];
+  }
+
+  .chip {
+    @apply inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-paper px-3.5 py-1 text-sm font-semibold text-muted hover:border-accent hover:text-accent aria-[current=true]:border-accent aria-[current=true]:bg-accent aria-[current=true]:text-on-accent;
   }
 
   .field-control {
@@ -152,7 +240,7 @@ body {
   }
 
   .action-primary {
-    @apply bg-accent text-white hover:bg-accent-dark disabled:cursor-wait disabled:opacity-60;
+    @apply bg-accent text-on-accent hover:bg-accent-dark disabled:cursor-wait disabled:opacity-60;
   }
 
   .action-secondary {
@@ -192,7 +280,7 @@ select.field-control {
 }
 
 .operator-dialog::backdrop {
-  background: #32241277;
+  background: #1a120899;
 }
 
 .queue-table tbody tr:last-child > * {
@@ -273,6 +361,12 @@ select.field-control {
 .receipt-header .receipt-shop {
   font-size: 14pt;
   font-weight: 800;
+}
+
+.receipt-logo {
+  width: 32mm;
+  height: auto;
+  margin: 0 auto 2.5mm;
 }
 
 .receipt-header h1 {

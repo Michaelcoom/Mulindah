@@ -84,6 +84,20 @@ test("Print filters separate waiting SKs from SKs being printed, and Admin can p
   assert.equal((await read({ status: "proses" }, 1)).jobs.length, 0);
 });
 
+test("Dashboard cards and their filters count the same SKs", async () => {
+  const count = async (role, key, params) => {
+    const { metrics } = await readDashboard(role, 1);
+    const { jobs, hasNext } = await readDashboard(role, 1, null, false, readTableFilters(params));
+    assert.equal(hasNext, false);
+    assert.equal(jobs.length, metrics.find((metric) => metric.key === key).value, key);
+  };
+  await count("kasir", "readyPickup", { bayar: "lunas_bon", status: "selesai" });
+  await count("kasir", "needsPaymentAtPickup", { bayar: "belum_lunas", status: "selesai" });
+  await count("admin", "readyDesign", { bayar: "disetujui", status: "desain" });
+  await count("designer", "awaitingApproval", { bayar: "belum_disetujui" });
+  await count("designer", "readyDesign", { bayar: "disetujui" });
+});
+
 test("Unknown filter values are ignored", () => {
   assert.equal(filterQuery(readTableFilters({ bayar: "x", status: "toString", jenis: "1 OR 1", dari: "2026-02-30", urut: ["terbaru"], sampai: "" })).size, 0);
 });

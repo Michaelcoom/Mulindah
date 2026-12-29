@@ -54,7 +54,7 @@ export function SashPreview({ content, placeholders = false, selected, onSelect 
   content: SashPreviewContent; placeholders?: boolean; selected?: SashSlot; onSelect?: (slot: SashSlot) => void;
 }) {
   return (
-    <figure aria-label="Pratinjau selempang" className="mx-auto w-full max-w-64">
+    <figure aria-label="Pratinjau selempang" className="always-light mx-auto w-full max-w-64">
       <div className="relative aspect-[4/7]">
         <svg aria-hidden="true" viewBox="0 0 400 700" className="absolute inset-0 size-full overflow-visible fill-paper stroke-accent">
           <path d="M0 84 180 0H220L400 84V644L316 700 232 644V96H168V644L84 700 0 644Z"

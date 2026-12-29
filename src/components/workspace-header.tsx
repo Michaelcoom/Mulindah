@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { logout } from "@/app/login/actions";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { QueueSound } from "@/components/queue-sound";
 import { Brand } from "@/components/brand";
 import type { SessionUser } from "@/lib/auth";
@@ -11,8 +12,7 @@ export function WorkspaceHeader({ user, page = "dashboard", queueCursor, printQu
   const linkClass = "rounded-lg px-3 py-2 text-sm font-semibold text-muted hover:text-accent aria-[current=page]:bg-surface aria-[current=page]:text-accent";
 
   return (
-    <>
-    <header className="border-b border-line bg-paper">
+    <header className="glass-bar border-b border-line">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-5 gap-y-3 px-4 py-3.5 sm:px-8">
         <Link href="/" aria-label="Mulindah, beranda" className="rounded-lg"><Brand /></Link>
         <nav className="order-last -mx-1 flex w-full flex-1 basis-full flex-wrap gap-1 sm:order-none sm:mx-0 sm:w-auto sm:basis-auto sm:gap-2" aria-label="Navigasi utama">
@@ -39,6 +39,9 @@ export function WorkspaceHeader({ user, page = "dashboard", queueCursor, printQu
           )}
         </nav>
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-4">
+          {(user.role === "kasir" || user.role === "designer" || user.role === "cetak") &&
+            <QueueSound role={user.role} userId={user.id} initialCursor={queueCursor} printQueueSize={printQueueSize} />}
+          <ThemeToggle />
           <div className="min-w-0 text-right">
             <p className="max-w-24 truncate text-sm font-semibold sm:max-w-48" title={user.username}>{user.username}</p>
             <p className="text-sm text-muted">{ROLE_LABEL[user.role]}</p>
@@ -49,8 +52,5 @@ export function WorkspaceHeader({ user, page = "dashboard", queueCursor, printQu
         </div>
       </div>
     </header>
-    {(user.role === "kasir" || user.role === "designer" || user.role === "cetak") &&
-      <QueueSound role={user.role} userId={user.id} initialCursor={queueCursor} printQueueSize={printQueueSize} />}
-    </>
   );
 }

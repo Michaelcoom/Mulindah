@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { WorkspaceHeader } from "@/components/workspace-header";
-import { PaymentBadge, StatusBadge } from "@/components/status-badge";
+import { PaymentBadge, ProductionBadge } from "@/components/status-badge";
 import { requireRole } from "@/lib/auth";
-import { formatDate, formatRupiah, lineTotal, PAYMENT_METHOD, PRODUCTION_STATUS } from "@/lib/order-values";
+import { formatDate, formatRupiah, lineTotal, PAYMENT_METHOD } from "@/lib/order-values";
 import { formatOrderNumber, pendingReturn, readInvoice, readOrder, readNonnegativeInteger } from "@/lib/orders";
 import { readActiveFiles, uploadRestriction } from "@/lib/production";
 import { InvoiceForm } from "./invoice-form";
@@ -113,8 +113,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                           <h3 className="mt-0.5 text-lg font-bold">{job.product}{job.option && ` · ${job.option}`}</h3>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <StatusBadge label={job.productionStatus === "cetak" && job.printOpened ? "Sedang diproses" : PRODUCTION_STATUS[job.productionStatus]}
-                            tone={job.productionStatus === "selesai" ? "success" : "active"} />
+                          <ProductionBadge status={job.productionStatus}
+                            label={job.productionStatus === "cetak" && job.printOpened ? "Sedang diproses" : undefined} />
                           {canReviseJob(user, order.createdBy, job) && (
                             <Link href={`/pesanan/${order.id}/edit?sk=${job.id}`} className="action-secondary">Edit SK</Link>
                           )}

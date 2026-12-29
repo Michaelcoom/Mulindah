@@ -42,7 +42,7 @@ export function SashFields({ text, images, showPreview, onText, onImage }: {
             <fieldset key={slot} aria-label={`Posisi ${slot}`} onFocus={() => setSelected(slot)}
               className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
               <label className="flex min-w-0 items-center gap-2">
-                <span className={`grid size-8 shrink-0 place-items-center rounded-lg font-bold ${slot === selected ? "bg-accent text-white" : "bg-surface text-accent"}`}>
+                <span className={`grid size-8 shrink-0 place-items-center rounded-lg font-bold ${slot === selected ? "bg-accent text-on-accent" : "bg-surface text-accent"}`}>
                   {slot}
                 </span>
                 <input ref={(input) => { if (input) inputs.current[slot] = input; else delete inputs.current[slot]; }}

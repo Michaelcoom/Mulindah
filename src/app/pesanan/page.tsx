@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { PaymentBadge, StatusBadge } from "@/components/status-badge";
+import { PaymentBadge, ProductionBadge } from "@/components/status-badge";
 import { TableFilter } from "@/components/table-filter";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { requireRole } from "@/lib/auth";
 import { formatOrderNumber, listOrders } from "@/lib/orders";
-import { formatDate, PRODUCTION_STATUS } from "@/lib/order-values";
+import { formatDate } from "@/lib/order-values";
 import { canCreateOrders } from "@/lib/roles";
 import { getDatabase } from "@/lib/db";
 import { filterQuery, readFilterProducts, readTableFilters, type FilterParams, type TableFilters } from "@/lib/table-filters";
@@ -53,13 +53,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
             <button type="submit" className="action-secondary">Coba hapus file lagi</button>
           </form>
         ))}
-        <TableFilter key={query} action="/pesanan" reset={filtered && "/pesanan"} filters={filters} products={products} payment status
-          className="panel my-5 p-4 sm:p-5">
-          <label className="grid gap-1.5 text-sm font-semibold">
-            Cari pesanan
-            <input type="search" name="q" defaultValue={query} placeholder="Nama, NotaID, atau SKid" maxLength={120} className="field-control" />
-          </label>
-        </TableFilter>
+        <TableFilter path="/pesanan" search={query} filters={filters} products={products} payment status defaultSort="Terbaru dulu"
+          className="my-5" />
         <section className="panel overflow-hidden" aria-label="Daftar pesanan">
           {orders.length ? (
             <table className="queue-table" role="table" aria-label="Daftar pesanan">
@@ -81,8 +76,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       {order.jobs.map((job) => (
                         <div key={job.id} className="flex flex-wrap items-center gap-2 py-0.5">
                           {job.id}
-                          <StatusBadge label={job.printing ? "Sedang diproses" : job.status === "cetak" ? "Antrean cetak" : PRODUCTION_STATUS[job.status]}
-                            tone={job.status === "selesai" ? "success" : job.status === "diambil" ? "neutral" : "active"} />
+                          <ProductionBadge status={job.status}
+                            label={job.printing ? "Sedang diproses" : job.status === "cetak" ? "Antrean cetak" : undefined} />
                         </div>
                       ))}
                     </td>

@@ -6,12 +6,22 @@ import { IN_PRODUCTION_FILTER, PRINT_QUEUE_FILTER } from "@/lib/production";
 import { DAY_MS, readDate, SHOP_OFFSET_MS } from "@/lib/recap-period";
 
 export const PAYMENT_FILTER = { tanpa_nota: "Nota belum dibuat", ...PAYMENT_STATUS };
+// Combinations used by the dashboard cards.
+export const PAYMENT_GROUPS = {
+  lunas_bon: "Lunas atau Bon Spesial", belum_lunas: "Belum lunas", disetujui: "Sudah disetujui", belum_disetujui: "Belum disetujui",
+};
+const GROUP_SQL: Record<keyof typeof PAYMENT_GROUPS, string> = {
+  lunas_bon: "i.effective_status IN ('dibayar', 'bon_spesial')",
+  belum_lunas: "(i.effective_status IS NULL OR i.effective_status NOT IN ('dibayar', 'bon_spesial'))",
+  disetujui: "i.effective_status IN ('dp', 'dibayar', 'bon_spesial', 'hutang')",
+  belum_disetujui: "(i.effective_status IS NULL OR i.effective_status = 'belum_bayar')",
+};
 // "Cetak" covers both SKs waiting for an operator and SKs being printed.
 export const STATUS_FILTER = { ...PRODUCTION_STATUS, cetak: "Antrean cetak", proses: "Sedang diproses" };
 export const SORT_FILTER = { terbaru: "Terbaru dulu", terlama: "Terlama dulu" };
 
 export type TableFilters = {
-  bayar?: keyof typeof PAYMENT_FILTER;
+  bayar?: keyof typeof PAYMENT_FILTER | keyof typeof PAYMENT_GROUPS;
   status?: keyof typeof STATUS_FILTER;
   jenis?: string;
   dari?: string;
@@ -24,7 +34,7 @@ export function readTableFilters(params: FilterParams): TableFilters {
   const option = <T extends object>(options: T, value: unknown) =>
     typeof value === "string" && Object.hasOwn(options, value) ? value as keyof T : undefined;
   const filters: TableFilters = {
-    bayar: option(PAYMENT_FILTER, params.bayar),
+    bayar: option({ ...PAYMENT_FILTER, ...PAYMENT_GROUPS }, params.bayar),
     status: option(STATUS_FILTER, params.status),
     jenis: typeof params.jenis === "string" && /^[1-9]\d{0,8}$/.test(params.jenis) ? params.jenis : undefined,
     dari: readDate(params.dari) === undefined ? undefined : String(params.dari),
@@ -49,6 +59,7 @@ const joined = (parts: Condition[]): Condition =>
 export function invoiceAndDateFilter({ bayar, dari, sampai }: TableFilters, createdAt: "j.created_at" | "o.created_at") {
   const parts: Condition[] = [];
   if (bayar === "tanpa_nota") parts.push({ sql: "i.id IS NULL", args: [] });
+  else if (bayar && Object.hasOwn(GROUP_SQL, bayar)) parts.push({ sql: GROUP_SQL[bayar as keyof typeof GROUP_SQL], args: [] });
   else if (bayar) parts.push({ sql: "i.effective_status = ?", args: [bayar] });
   if (dari) parts.push({ sql: `${createdAt} >= ?`, args: [Date.parse(dari) - SHOP_OFFSET_MS] });
   if (sampai) parts.push({ sql: `${createdAt} < ?`, args: [Date.parse(sampai) + DAY_MS - SHOP_OFFSET_MS] });

@@ -22,7 +22,7 @@ function Choices({ title, choices, value, select }: {
       <legend className="mb-1.5 font-semibold">{title}</legend>
       <div className={`grid gap-2 ${choices.length === 2 ? "grid-cols-2" : choices.length === 3 ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-3"}`}>
         {choices.map(({ label, price, hint }, index) => (
-          <label key={label} className="relative flex min-h-11 cursor-pointer flex-col items-center justify-center rounded-lg border border-line px-1 py-2 text-center wrap-anywhere hover:border-accent has-checked:border-accent has-checked:bg-accent has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent">
+          <label key={label} className="relative flex min-h-11 cursor-pointer flex-col items-center justify-center rounded-lg border border-line px-1 py-2 text-center wrap-anywhere hover:border-accent has-checked:border-accent has-checked:bg-accent has-checked:text-on-accent has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent">
             <span className="flex items-center gap-1.5 font-semibold">
               <input type={multiple ? "checkbox" : "radio"} className={multiple ? "size-4 shrink-0 accent-accent" : "sr-only"}
                 name={name} required={!multiple || (!value.length && index === 0)} checked={multiple ? value.includes(label) : value === label}
@@ -111,7 +111,7 @@ export function PhotoFields({ sizes, values, photoPrints, quantity, onChange }: 
         <div className="grid grid-cols-5 gap-1 sm:gap-2">
           {Object.entries(BACKGROUND_COLORS).map(([label, color]) => (
             <button key={label} type="button" aria-pressed={values.backgroundColor === label}
-              className="flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-line py-2 text-xs font-semibold hover:border-accent aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:text-white sm:flex-row sm:gap-2 sm:text-sm"
+              className="flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-line py-2 text-xs font-semibold hover:border-accent aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:text-on-accent sm:flex-row sm:gap-2 sm:text-sm"
               onClick={() => {
                 const next = { ...values };
                 if (next.backgroundColor === label) delete next.backgroundColor;

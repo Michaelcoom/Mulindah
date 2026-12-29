@@ -26,7 +26,8 @@ export function ReceiptSheet({ kind, id, children }: { kind: "nota" | "sk"; id: 
   return (
     <article className="receipt-sheet" aria-label={`Dokumen ${id}`}>
       <header className="receipt-header">
-        <p className="receipt-shop">Mulindah</p>
+        {kind === "nota" ? <img src="/logo-nota.png" alt="Mulindah" width={640} height={354} className="receipt-logo" />
+          : <p className="receipt-shop">Mulindah</p>}
         <h1>{kind === "nota" ? "Nota" : "Surat Kerja"}</h1>
         <p className="font-bold">{id}</p>
       </header>

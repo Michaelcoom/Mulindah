@@ -15,7 +15,7 @@ export default async function LoginPage() {
     <main className="grid min-h-svh place-items-center px-4 py-8 sm:px-8">
       <div className="grid w-full max-w-[58rem] overflow-hidden rounded-2xl border border-line bg-paper shadow-[0_12px_45px_#593c151c] md:grid-cols-2">
         <section className="px-6 py-8 sm:p-12 lg:p-14">
-          <Brand />
+          <Brand className="h-14" />
           <div className="mt-10 mb-7 md:mt-14">
             <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Masuk</h1>
             <p className="mt-2.5 text-muted">Gunakan akun percetakan Anda.</p>
