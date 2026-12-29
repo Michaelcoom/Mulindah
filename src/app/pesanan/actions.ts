@@ -91,7 +91,12 @@ export async function saveJobRevision(orderId: number, jobId: string, _state: Or
   redirect(`/pesanan/${orderId}`);
 }
 
-type InvoiceState = OrderFormState & { print?: { id: string; revision: number } };
+type InvoiceState = OrderFormState & { print?: { kind: "nota" | "invoice"; id: string; revision: number } };
+
+function printKind(form: FormData) {
+  const intent = form.get("intent");
+  return intent === "print" ? "nota" : intent === "print-invoice" ? "invoice" : null;
+}
 
 export async function saveInvoice(orderId: number, _state: OrderFormState, form: FormData): Promise<InvoiceState> {
   const user = await requireRole("kasir", "admin");
@@ -105,7 +110,8 @@ export async function saveInvoice(orderId: number, _state: OrderFormState, form:
   }
   refreshOrders(orderId);
   revalidatePath("/rekap");
-  if (form.get("intent") === "print") return { error: null, print: saved };
+  const kind = printKind(form);
+  if (kind) return { error: null, print: { kind, ...saved } };
   redirect(`/pesanan/${orderId}`);
 }
 
@@ -124,7 +130,8 @@ export async function saveInvoicePrices(orderId: number, _state: OrderFormState,
   revalidatePath("/admin/riwayat");
   revalidatePath(`/admin/pesanan/${orderId}`);
   revalidatePath("/nota/[id]/cetak", "page");
-  return { error: null, print: form.get("intent") === "print" ? saved : undefined };
+  const kind = printKind(form);
+  return { error: null, print: kind ? { kind, ...saved } : undefined };
 }
 
 export async function savePayment(orderId: number, _state: OrderFormState, form: FormData): Promise<InvoiceState> {
@@ -139,7 +146,8 @@ export async function savePayment(orderId: number, _state: OrderFormState, form:
   }
   refreshOrders(orderId);
   revalidatePath("/rekap");
-  if (form.get("intent") === "print") return { error: null, print: saved };
+  const kind = printKind(form);
+  if (kind) return { error: null, print: { kind, ...saved } };
   if (user.role === "kasir") redirect("/dashboard/kasir");
   return { error: null };
 }

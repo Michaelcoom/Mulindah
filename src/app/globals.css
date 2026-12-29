@@ -348,24 +348,181 @@ select.field-control {
   font-weight: 600;
 }
 
+.invoice-preview {
+  width: min(100%, 150mm);
+  margin-inline: auto;
+  padding: 1rem 0;
+}
+
+.invoice-sheet {
+  width: 148mm;
+  max-width: 100%;
+  min-height: 209mm;
+  margin-inline: auto;
+  padding: 9mm 10mm;
+  background: white;
+  color: #171717;
+  font: 9pt/1.4 Constantia, "Baskerville Old Face", Baskerville, Georgia, serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+@media screen {
+  .invoice-sheet {
+    border: 1px solid var(--color-line);
+    box-shadow: 0 8px 24px #593c151c;
+  }
+}
+
+.invoice-header {
+  border-bottom: 1px solid;
+  padding-bottom: 1.5mm;
+  text-align: center;
+}
+
+.invoice-header img {
+  width: 34mm;
+  height: auto;
+  margin: 0 auto 3mm;
+}
+
+.invoice-recipient {
+  display: flex;
+  justify-content: space-between;
+  gap: 6mm;
+  margin-top: 4mm;
+}
+
+.invoice-recipient > :last-child {
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.invoice-sheet h1 {
+  margin-block: 6mm 3mm;
+  font-size: 18pt;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.invoice-items {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.invoice-items th,
+.invoice-items td {
+  border-block: 1px solid;
+  padding: 0.8mm 1mm;
+  text-align: center;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+
+.invoice-items th:first-child,
+.invoice-items td:first-child {
+  width: 50%;
+  padding-left: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.invoice-items th:last-child,
+.invoice-items td:last-child {
+  padding-right: 0;
+  text-align: right;
+}
+
+.invoice-items td:nth-child(n + 3) {
+  white-space: nowrap;
+}
+
+.invoice-items small {
+  display: block;
+  font-size: 7.5pt;
+}
+
+.invoice-items tr,
+.invoice-totals,
+.invoice-payment {
+  break-inside: avoid;
+}
+
+.invoice-totals {
+  width: 68mm;
+  max-width: 100%;
+  margin-left: auto;
+  border-top: 2px solid;
+  padding-top: 1mm;
+}
+
+.invoice-totals > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4mm;
+}
+
+.invoice-total {
+  font-size: 13pt;
+  font-weight: 700;
+}
+
+.invoice-payment {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 4mm;
+  margin-top: 9mm;
+  border-top: 1px solid;
+  padding-top: 1.5mm;
+}
+
+.invoice-payment dl > div {
+  display: grid;
+  grid-template-columns: 38mm auto;
+  gap: 2mm;
+}
+
+.invoice-payment .receipt-qr {
+  width: 24mm;
+  flex-shrink: 0;
+}
+
+@page invoice {
+  size: 148mm 210mm;
+  margin: 0;
+}
+
 @page receipt {
   size: auto;
   margin: 0;
 }
 
 @media print {
-  body:has(.receipt-sheet) {
+  body:has(.receipt-sheet, .invoice-sheet) {
     min-height: 0;
     background: white;
   }
 
-  .receipt-preview {
+  .receipt-preview,
+  .invoice-preview {
     width: auto;
     padding: 0;
   }
 
   .receipt-controls {
     display: none;
+  }
+
+  .invoice-sheet {
+    page: invoice;
+    min-height: 0;
+    margin: 0;
+    color: black;
+    /* Repeat the padding on every page so long invoices keep their margins. */
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
   }
 
   .receipt-sheet {

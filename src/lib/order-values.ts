@@ -64,6 +64,7 @@ export function cashMethod(method: PaymentMethod | null) {
 const rupiah = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 });
 const dimensions = new Intl.NumberFormat("id-ID", { maximumSignificantDigits: 15, useGrouping: false });
 const dates = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Singapore" });
+const longDates = new Intl.DateTimeFormat("id-ID", { dateStyle: "long", timeZone: "Asia/Singapore" });
 
 export function formatRupiah(value: number) {
   return rupiah.format(value);
@@ -85,4 +86,8 @@ export function formatSize(width: number, height: number, unit: string) {
 
 export function formatDate(value: number) {
   return dates.format(value);
+}
+
+export function formatLongDate(value: number) {
+  return longDates.format(value);
 }

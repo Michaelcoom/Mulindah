@@ -141,8 +141,9 @@ function InvoiceButtons({ pending, payment, changed = true, cancel }: {
         </svg>
         Cetak nota
       </button>
+      <button type="submit" className="action-secondary" name="intent" value="print-invoice" disabled={pending}>Cetak invoice (A5)</button>
       {cancel && <button className="action-secondary" type="button" onClick={cancel}>Batal</button>}
-      {changed && <p className="basis-full text-sm text-muted">Cetak nota juga menyimpan perubahan.</p>}
+      {changed && <p className="basis-full text-sm text-muted">Cetak nota atau invoice juga menyimpan perubahan.</p>}
     </div>
   );
 }
@@ -154,7 +155,7 @@ export function InvoiceForm(props: InvoiceProps) {
     const result = await save(props.orderId, { error: null }, form);
     if (result.error) return { error: result.error };
     setEditing(false);
-    return { error: result.print ? await printReceipt({ kind: "nota", ...result.print }) : null };
+    return { error: result.print ? await printReceipt(result.print) : null };
   }, { error: null });
   const controls = { action, pending, error: state.error };
   const revision = props.invoice?.updatedAt ?? props.orderRevision;

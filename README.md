@@ -89,6 +89,10 @@ Choose the 80 mm roll size in the printer driver, use 100% scale, and turn off b
 
 Opening the site in a regular browser still requires confirmation in the [browser print dialog](https://developer.mozilla.org/en-US/docs/Web/API/Window/print).
 
+**Cetak invoice (A5)** beside **Cetak nota** saves the same form and prints an A5 portrait invoice with the shop's address and bank accounts. It uses the nota number and QR, so Pick-Up can scan either document. The address and accounts are in `src/lib/shop.ts`.
+
+The kiosk launcher above sends every print to the default receipt printer. For invoices, open Mulindah in a regular browser window, then choose the A5 printer and A5 paper in the print dialog.
+
 On a tablet, open the HTTPS site, tap **Scan dengan kamera**, and allow camera access. Hold one SK QR code inside the frame. Pick-Up can scan the next SK immediately. Tap **Tutup kamera** to stop. Kasir and Admin reopen the camera for each collection. For a USB scanner, use keyboard mode and send Enter after the SKid. You can also type the SKid and press Enter.
 
 ## Track inventory

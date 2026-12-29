@@ -7,7 +7,7 @@ import type { OperatorReprint } from "@/lib/production";
 export type OperatorPrintRequest = { id: number; opened: boolean } | { reprint: OperatorReprint };
 
 export function PrintButton({ kind, id, operatorPrint, batchRevision }: {
-  kind: "nota" | "sk"; id: string; operatorPrint?: OperatorPrintRequest; batchRevision?: number;
+  kind: "nota" | "invoice" | "sk"; id: string; operatorPrint?: OperatorPrintRequest; batchRevision?: number;
 }) {
   const printing = useRef(false);
   const [pending, setPending] = useState(false);
@@ -22,7 +22,7 @@ export function PrintButton({ kind, id, operatorPrint, batchRevision }: {
     setError(null);
     try {
       const result = reprinting ? await openOperatorReprint(id, operatorPrint.reprint)
-        : operatorPrint ? await openOperatorPrint(id, operatorPrint.id) : await recordReceiptPrint(kind, id, batchRevision);
+        : operatorPrint ? await openOperatorPrint(id, operatorPrint.id) : await recordReceiptPrint(kind === "sk" ? "sk" : "nota", id, batchRevision);
       if (result.error) {
         setError(result.error);
         return;
@@ -41,7 +41,7 @@ export function PrintButton({ kind, id, operatorPrint, batchRevision }: {
     <>
       {opened ? <p className="text-sm font-semibold text-muted">Dialog cetak sudah dibuka</p> : (
         <button type="button" className="action-primary" disabled={pending} onClick={print}>
-          {pending ? "Menyiapkan…" : reprinting ? "Cetak ulang SK" : kind === "nota" ? "Cetak nota" : batchRevision !== undefined ? "Cetak semua SK" : "Cetak SK"}
+          {pending ? "Menyiapkan…" : reprinting ? "Cetak ulang SK" : kind === "nota" ? "Cetak nota" : kind === "invoice" ? "Cetak invoice" : batchRevision !== undefined ? "Cetak semua SK" : "Cetak SK"}
         </button>
       )}
       {error && <p role="alert" className="form-error basis-full">{error}</p>}

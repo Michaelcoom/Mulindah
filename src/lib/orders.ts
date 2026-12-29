@@ -358,6 +358,22 @@ export async function readInvoice(orderId: number, transaction?: DatabaseQueries
   return { invoice, prices };
 }
 
+// The nota and the A5 invoice print the same saved lines and totals.
+export async function readInvoiceDocument(id: string) {
+  const orderId = await (await getDatabase()).value<number>("SELECT order_id FROM invoice_status WHERE id = ?", id);
+  if (!orderId) return null;
+  const [result, billing] = await Promise.all([readOrder(orderId), readInvoice(orderId)]);
+  if (!result || !billing || billing.invoice.id !== id || result.order.invoiceId !== id) return null;
+  const { invoice, prices } = billing;
+  const lines = result.jobs.map((job) => {
+    const price = prices.get(job.id);
+    const quantity = invoiceQuantity(job);
+    const total = price === undefined ? undefined : lineTotal(price, quantity, Boolean(invoice.rounded));
+    return { job, quantity, unitPrice: quantity === 1 ? total : price, total };
+  });
+  return { order: result.order, invoice, lines };
+}
+
 export async function createOrder(user: SessionUser, customerName: string, phoneNumber: string, key: string, items: WorkItem[]) {
   const db = await getDatabase();
   return db.transaction(async (db) => {

@@ -3,36 +3,27 @@ import { notFound } from "next/navigation";
 import { Receipt, ReceiptRow } from "@/components/receipt";
 import { ReceiptQr } from "@/components/receipt-qr";
 import { requireRole } from "@/lib/auth";
-import { getDatabase } from "@/lib/db";
-import { formatDate, formatRupiah, formatSize, lineTotal, PAYMENT_METHOD, PAYMENT_STATUS } from "@/lib/order-values";
-import { formatOrderNumber, readInvoice, readOrder } from "@/lib/orders";
-import { invoiceQuantity } from "@/lib/photo";
+import { formatDate, formatRupiah, formatSize, PAYMENT_METHOD, PAYMENT_STATUS } from "@/lib/order-values";
+import { formatOrderNumber, readInvoiceDocument } from "@/lib/orders";
 
 export const metadata: Metadata = { title: "Cetak nota" };
 
 export default async function PrintInvoicePage({ params }: { params: Promise<{ id: string }> }) {
   await requireRole("admin", "kasir");
-  const { id } = await params;
-  const orderId = await (await getDatabase()).value("SELECT order_id FROM invoice_status WHERE id = ?", id) as number | undefined;
-  if (!orderId) notFound();
-  const [result, billing] = await Promise.all([readOrder(orderId), readInvoice(orderId)]);
-  if (!result || !billing || billing.invoice.id !== id || result.order.invoiceId !== id) notFound();
-  const { invoice, prices } = billing;
+  const document = await readInvoiceDocument((await params).id);
+  if (!document) notFound();
+  const { order, invoice, lines } = document;
 
   return (
-    <Receipt kind="nota" id={invoice.id} orderId={orderId}>
+    <Receipt kind="nota" id={invoice.id} orderId={order.id}>
       <dl className="receipt-section" data-invoice-revision={invoice.updatedAt}>
-        <ReceiptRow label="Pesanan">{formatOrderNumber(orderId)}</ReceiptRow>
-        <ReceiptRow label="Pelanggan">{result.order.customerName}</ReceiptRow>
-        {result.order.phoneNumber && <ReceiptRow label="No. HP">{result.order.phoneNumber}</ReceiptRow>}
+        <ReceiptRow label="Pesanan">{formatOrderNumber(order.id)}</ReceiptRow>
+        <ReceiptRow label="Pelanggan">{order.customerName}</ReceiptRow>
+        {order.phoneNumber && <ReceiptRow label="No. HP">{order.phoneNumber}</ReceiptRow>}
         <ReceiptRow label="Tanggal">{formatDate(invoice.createdAt)}</ReceiptRow>
       </dl>
       <ul className="receipt-section receipt-items" aria-label="Item nota">
-        {result.jobs.map((job) => {
-          const price = prices.get(job.id);
-          const quantity = invoiceQuantity(job);
-          const total = price === undefined ? undefined : lineTotal(price, quantity, Boolean(invoice.rounded));
-          const unitPrice = quantity === 1 ? total : price;
+        {lines.map(({ job, quantity, unitPrice, total }) => {
           return (
             <li key={job.id}>
               <p className="font-bold">{job.product}{job.option && ` · ${job.option}`}</p>
