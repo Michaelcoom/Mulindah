@@ -2,9 +2,9 @@ export const RECAP_PERIODS = { hari: "Hari", minggu: "Minggu", bulan: "Bulan", t
 type Period = keyof typeof RECAP_PERIODS;
 export type RecapParams = Record<string, string | string[] | undefined>;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 // Recap boundaries follow the shop's UTC+8 clock, like the other screens.
-const SHOP_OFFSET_MS = 8 * 60 * 60 * 1000;
+export const SHOP_OFFSET_MS = 8 * 60 * 60 * 1000;
 const days = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const months = new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric", timeZone: "UTC" });
 const monthNames = new Intl.DateTimeFormat("id-ID", { month: "long", timeZone: "UTC" });
@@ -16,7 +16,7 @@ function dateKey(date: number | Date) {
   return new Date(date).toISOString().split("T")[0];
 }
 
-function readDate(value: string | string[] | undefined) {
+export function readDate(value: string | string[] | undefined) {
   if (typeof value !== "string" || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
   const date = Date.parse(value);
   return Number.isFinite(date) && dateKey(date) === value ? date : undefined;

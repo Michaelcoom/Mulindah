@@ -5,6 +5,7 @@ import { readRupiah } from "@/lib/form-values";
 import { invoiceQuantity, quotePhoto, selectableSizes, type PhotoSize } from "@/lib/photo";
 import { readPhotoSizes } from "@/lib/photo-sizes";
 import { printLayout, printPrice } from "@/lib/print-pricing";
+import { invoiceAndDateFilter, sheetFilter, type TableFilters } from "@/lib/table-filters";
 import { insertHistory } from "@/lib/history";
 import { cashMethod, cashStatus, lineTotal, roundRupiah, PAYMENT_METHOD, PAYMENT_STATUS, type PaymentMethod, type PaymentStatus, type ProductionStatus } from "@/lib/order-values";
 import { paymentChanges } from "@/lib/transaction-recap";
@@ -130,8 +131,11 @@ export async function readOrderProducts(role: SessionUser["role"], includeInacti
   return products;
 }
 
-export async function listOrders(query: string, page: number, photographerId: number | null = null) {
+export async function listOrders(query: string, page: number, photographerId: number | null = null, filters: TableFilters = {}) {
   const pageSize = 25;
+  const sheets = sheetFilter(filters);
+  const invoices = invoiceAndDateFilter(filters, "o.created_at");
+  const direction = filters.urut === "terlama" ? "ASC" : "DESC";
   const rows = await (await getDatabase()).all(`SELECT o.id, o.customer_name AS customerName, o.created_at AS createdAt,
       i.id AS invoiceId, i.effective_status AS paymentStatus,
       (SELECT json_group_array(json_object('id', j.id, 'status', j.production_status, 'printing',
@@ -143,8 +147,10 @@ export async function listOrders(query: string, page: number, photographerId: nu
       WHERE j.order_id = o.id AND p.catalog_key IS NOT 'foto'
     ))) AND (? = '' OR instr(lower(o.customer_name), lower(?)) > 0
       OR EXISTS (SELECT 1 FROM invoices past WHERE past.order_id = o.id AND instr(lower(past.id), lower(?)) > 0)
-      OR EXISTS (SELECT 1 FROM jobs j WHERE j.order_id = o.id AND instr(lower(j.id), lower(?)) > 0))
-    ORDER BY o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`, photographerId, photographerId, query, query, query, query,
+      OR EXISTS (SELECT 1 FROM jobs j WHERE j.order_id = o.id AND instr(lower(j.id), lower(?)) > 0))${invoices.sql}
+      ${sheets.sql && `AND EXISTS (SELECT 1 FROM work_sheets j WHERE j.order_id = o.id${sheets.sql})`}
+    ORDER BY o.created_at ${direction}, o.id ${direction} LIMIT ? OFFSET ?`, photographerId, photographerId, query, query, query, query,
+    ...invoices.args, ...sheets.args,
     pageSize + 1, (page - 1) * pageSize) as
     (OrderSummary & { work: string })[];
 

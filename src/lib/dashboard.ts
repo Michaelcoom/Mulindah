@@ -4,12 +4,14 @@ import { getDatabase } from "@/lib/db";
 import type { PaymentStatus, ProductionStatus } from "@/lib/order-values";
 import { IN_PRODUCTION_FILTER, PRINT_QUEUE_FILTER } from "@/lib/production";
 import type { DashboardRole } from "@/lib/roles";
+import { filterQuery, invoiceAndDateFilter, sheetFilter, type TableFilters } from "@/lib/table-filters";
 
 type QueueJob = {
   id: string;
   memberIds: string;
   orderId: number;
   customer: string;
+  createdAt: number;
   product: string;
   option: string | null;
   requiresDesign: 0 | 1;
@@ -102,18 +104,22 @@ const DASHBOARDS = {
   title: string; queue: string; empty: string; metrics: (keyof typeof METRICS)[]; filter: string; sort: string;
 }>;
 
-export async function readDashboard(role: DashboardRole, page: number, photographerId: number | null = null, inProduction = false) {
+export async function readDashboard(role: DashboardRole, page: number, photographerId: number | null = null, inProduction = false, filters: TableFilters = {}) {
   const db = await getDatabase();
   const view = DASHBOARDS[role];
   const showInProduction = role === "cetak" && inProduction;
   const filter = showInProduction ? IN_PRODUCTION_FILTER : view.filter;
-  const sort = showInProduction ? "j.printed_at DESC" : view.sort;
+  const sort = filters.urut ? `j.created_at ${filters.urut === "terbaru" ? "DESC" : "ASC"}`
+    : showInProduction ? "j.printed_at DESC" : view.sort;
+  const sheets = sheetFilter(filters);
+  const invoices = invoiceAndDateFilter(filters, "j.created_at");
   const counts = view.metrics.map((key) => `(${METRICS[key].sql}) AS "${key}"`);
   const readMetrics = db.get<Record<string, number>>(
     `SELECT (${HISTORY_CURSOR}) AS cursor${counts.length ? ", " + counts.join(", ") : ""}`);
-  const paged = role !== "admin";
+  // Admin sees a short overview until filtering.
+  const paged = role !== "admin" || filterQuery(filters).size > 0;
   const size = paged ? 20 : 8;
-  const readJobs = db.all<QueueJob>(`SELECT j.id, j.member_ids AS memberIds, j.order_id AS orderId, o.customer_name AS customer, p.name AS product, opt.name AS "option",
+  const readJobs = db.all<QueueJob>(`SELECT j.id, j.member_ids AS memberIds, j.order_id AS orderId, o.customer_name AS customer, j.created_at AS createdAt, p.name AS product, opt.name AS "option",
       j.quantity, CASE WHEN j.direct_to_print = 1 THEN 0 ELSE p.requires_design END AS requiresDesign,
       p.catalog_key AS catalogKey, j.production_status AS productionStatus, i.effective_status AS paymentStatus, j.printed_by AS printedBy
     FROM work_sheets j
@@ -121,9 +127,9 @@ export async function readDashboard(role: DashboardRole, page: number, photograp
     JOIN product_types p ON p.id = j.product_type_id
     LEFT JOIN product_options opt ON opt.id = j.product_option_id
     LEFT JOIN invoice_status i ON i.order_id = o.id
-    WHERE (${filter}) AND (? IS NULL OR o.created_by = ?)
+    WHERE (${filter}) AND (? IS NULL OR o.created_by = ?)${sheets.sql}${invoices.sql}
     ORDER BY ${sort}, j.id
-    LIMIT ? OFFSET ?`, photographerId, photographerId, paged ? size + 1 : size, (page - 1) * size);
+    LIMIT ? OFFSET ?`, photographerId, photographerId, ...sheets.args, ...invoices.args, paged ? size + 1 : size, (page - 1) * size);
   const [summary, jobs] = await Promise.all([readMetrics, readJobs]);
 
   const metrics = view.metrics.map((key) => ({

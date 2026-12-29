@@ -3,16 +3,18 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { JobFileLink } from "@/components/job-file-links";
 import { PaymentBadge, StatusBadge } from "@/components/status-badge";
+import { TableFilter } from "@/components/table-filter";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { requireRole } from "@/lib/auth";
 import { readDashboard } from "@/lib/dashboard";
-import { isApproved, PRODUCTION_STATUS } from "@/lib/order-values";
+import { formatDate, isApproved, PRODUCTION_STATUS } from "@/lib/order-values";
 import { readActiveFiles, readRecentOperators } from "@/lib/production";
 import { canCreateOrders, DASHBOARD_ROLES, isRole, ROLE_LABEL, SCAN_LABEL, type Role } from "@/lib/roles";
 import { PHOTO_KEY } from "@/lib/catalog";
+import { filterQuery, readFilterProducts, readTableFilters, type FilterParams } from "@/lib/table-filters";
 import { OperatorPrint } from "./operator-print";
 
-type PageProps = { params: Promise<{ role: string }>; searchParams: Promise<{ halaman?: string | string[]; tab?: string | string[] }> };
+type PageProps = { params: Promise<{ role: string }>; searchParams: Promise<FilterParams & { halaman?: string | string[]; tab?: string | string[] }> };
 type Job = Awaited<ReturnType<typeof readDashboard>>["jobs"][number];
 
 const numberFormat = new Intl.NumberFormat("id-ID");
@@ -38,18 +40,30 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
   if (!isRole(role)) notFound();
   if (role === "pickup") redirect("/scan");
   const user = await requireRole("admin", role);
-  const { halaman, tab } = await searchParams;
+  const { halaman, tab, ...filterParams } = await searchParams;
   const inProduction = role === "cetak" && tab === "proses";
   const requested = typeof halaman === "string" ? Number(halaman) : 1;
-  const isQueue = role !== "admin";
+  // Only offer filters for what the table shows.
+  const showPayment = role !== "cetak";
+  const showStatus = role !== "cetak" && role !== "designer";
+  const filters = readTableFilters({ ...filterParams, bayar: showPayment ? filterParams.bayar : undefined, status: showStatus ? filterParams.status : undefined });
+  const filtered = filterQuery(filters).size > 0;
+  const isQueue = role !== "admin" || filtered;
   const page = isQueue && Number.isSafeInteger(requested) && requested > 0 && Number.isSafeInteger(requested * 20) ? requested : 1;
-  const [{ view, metrics, jobs, hasNext, cursor, printQueueSize }, names] = await Promise.all([
-    readDashboard(role, page, user.role === "photographer" ? user.id : null, inProduction),
+  const [{ view, metrics, jobs, hasNext, cursor, printQueueSize }, names, products] = await Promise.all([
+    readDashboard(role, page, user.role === "photographer" ? user.id : null, inProduction, filters),
     user.role === "cetak" && !inProduction ? readRecentOperators() : [],
+    role === "photographer" ? undefined : readFilterProducts(),
   ]);
   const files = role === "cetak" ? await readActiveFiles(jobs.flatMap((job) => job.memberIds)) : null;
   const queueTitle = inProduction ? "Sedang diproses" : view.queue;
-  const queueUrl = `/dashboard/${role}?${inProduction ? "tab=proses&" : ""}halaman=`;
+  const baseUrl = `/dashboard/${role}${inProduction ? "?tab=proses" : ""}`;
+  const pageUrl = (number: number) => {
+    const query = filterQuery(filters);
+    if (inProduction) query.set("tab", "proses");
+    query.set("halaman", String(number));
+    return `/dashboard/${role}?${query}`;
+  };
 
   return (
     <>
@@ -93,8 +107,12 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
         )}
         <section aria-labelledby="queue-heading" className={`panel overflow-hidden ${role === "cetak" ? "mt-3" : "mt-7"}`}>
           <h2 id="queue-heading" className="px-4 py-4 text-xl font-bold tracking-tight sm:px-5">{queueTitle}</h2>
+          <TableFilter key={baseUrl} action={`/dashboard/${role}`} reset={filtered && baseUrl} filters={filters} products={products}
+            payment={showPayment} status={showStatus} defaultSort="Urutan biasa" className="border-t border-line px-4 py-4 sm:px-5">
+            {inProduction && <input type="hidden" name="tab" value="proses" />}
+          </TableFilter>
           {jobs.length === 0 ? (
-            <p className="border-t border-line px-4 py-7 text-muted sm:px-5">{inProduction ? "Belum ada pekerjaan yang sedang diproses." : view.empty}</p>
+            <p className="border-t border-line px-4 py-7 text-muted sm:px-5">{filtered ? "Tidak ada SK yang cocok dengan filter ini." : inProduction ? "Belum ada pekerjaan yang sedang diproses." : view.empty}</p>
           ) : (
             <table className="queue-table border-t border-line" aria-labelledby="queue-heading" role="table">
               <thead role="rowgroup"><tr role="row" className="text-sm text-muted">
@@ -112,7 +130,10 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
                     <th scope="row" role="rowheader" className="text-sm font-bold whitespace-nowrap text-accent">
                       {user.role === "cetak" ? job.id : <Link href={`/pesanan/${job.orderId}`} className="row-target hover:underline">{job.id}</Link>}
                     </th>
-                    <td role="cell" className="font-medium break-words">{job.customer}</td>
+                    <td role="cell" className="font-medium break-words">
+                      {job.customer}
+                      <p className="mt-0.5 text-sm font-normal text-muted">{formatDate(job.createdAt)}</p>
+                    </td>
                     <td role="cell" className="text-muted">
                       {job.product}{job.memberIds.length === 1 && job.option && ` · ${job.option}`} <span className="whitespace-nowrap">× {numberFormat.format(job.quantity)}</span>
                       {job.memberIds.length > 1 && <p className="text-sm">{job.memberIds.length} item</p>}
@@ -132,7 +153,7 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
                             <span className="wrap-anywhere">{job.printedBy ?? "—"}</span>
                             {user.role === "cetak" && job.catalogKey !== PHOTO_KEY && (
                               <Link href={`/sk/${job.id}/cetak?ulang=1`} prefetch={false}
-                                aria-label={`Cetak ulang SK ${job.id}`} className="row-target action-secondary whitespace-nowrap">
+                                aria-label={`Cetak ulang SK ${job.id}`} className="row-target action-secondary ml-auto whitespace-nowrap">
                                 Cetak ulang SK
                               </Link>
                             )}
@@ -150,9 +171,9 @@ export default async function RoleDashboard({ params, searchParams }: PageProps)
         </section>
         {(page > 1 || hasNext) && (
           <nav aria-label="Halaman antrean" className="mt-4 flex items-center justify-end gap-3">
-            {page > 1 && <Link href={queueUrl + (page - 1)} className="action-secondary">Sebelumnya</Link>}
+            {page > 1 && <Link href={pageUrl(page - 1)} className="action-secondary">Sebelumnya</Link>}
             <span className="text-sm text-muted">Halaman {page}</span>
-            {hasNext && <Link href={queueUrl + (page + 1)} className="action-secondary">Berikutnya</Link>}
+            {hasNext && <Link href={pageUrl(page + 1)} className="action-secondary">Berikutnya</Link>}
           </nav>
         )}
       </main>
