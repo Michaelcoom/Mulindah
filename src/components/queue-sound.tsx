@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
-const CHECK_INTERVAL_MS = 5000;
+// Turso bills every row read, so each open dashboard checks sparingly.
+const CHECK_INTERVAL_MS = 20000;
 const REQUEST_TIMEOUT_MS = 10000;
 
 type SoundState = "off" | "starting" | "on" | "paused";
