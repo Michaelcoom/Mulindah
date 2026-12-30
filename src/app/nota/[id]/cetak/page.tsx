@@ -54,6 +54,9 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
       <div className="receipt-section receipt-qr-list">
         <ReceiptQr jobId={invoice.id} showId />
       </div>
+      <p className="receipt-section text-center">
+        Mohon ambil pesanan dalam waktu 1 bulan. Kerusakan setelah itu di luar tanggung jawab kami.
+      </p>
     </Receipt>
   );
 }
